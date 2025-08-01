@@ -6,9 +6,7 @@ from dfa_samplers import RADSampler
 
 sampler = RADSampler()
 
-n = 100
-
-# minimize_jit = jax.jit(lambda d: d.minimize())
+n = 1_000
 
 for i in range(n):
 	dfa = sampler.sample()
@@ -21,7 +19,6 @@ for i in range(n):
 	for a in w:
 		dfa = dfa.advance([a]).minimize()
 		dfax = dfax.advance(a).minimize()
-		# dfax = minimize_jit(dfax.advance(a))
 		_dfa = dfax2dfa(dfax)
 		assert dfa == _dfa
 

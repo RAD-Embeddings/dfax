@@ -1,6 +1,7 @@
-from flax import struct
 import jax
 import jax.numpy as jnp
+from flax import struct
+
 
 @struct.dataclass
 class DFAx:
@@ -20,12 +21,13 @@ class DFAx:
     def label(self, state: int) -> bool:
         return self.labels[state]
 
+    @jax.jit
     def minimize(self) -> "DFAx":
         n_states, n_symbols = self.transitions.shape
 
         # --- Step 1: Partition refinement via naivePR ---
-        q_f = jnp.where(self.labels)[0][0]
-        q_n = jnp.where(~self.labels)[0][0]
+        q_f = jnp.argmax(self.labels)
+        q_n = jnp.argmin(self.labels)
         block = jnp.where(self.labels, q_f, q_n)
 
         def iteration(state):
@@ -67,43 +69,49 @@ class DFAx:
         minimized_labels = self.labels[block]
         minimized_start = block[self.start]
 
-        # --- Step 3: Prune unreachable states ---
-        def compute_reachable(start: int, transitions: jnp.ndarray) -> jnp.ndarray:
-            n_s, _ = transitions.shape
-            init = jnp.zeros((n_s,), dtype=bool).at[start].set(True)
+        return DFAx(start=minimized_start,
+                    transitions=minimized_transitions,
+                    labels=minimized_labels)
 
-            def step(reach):
-                def body(i, r):
-                    return jax.lax.cond(
-                        r[i],
-                        lambda rr: rr.at[transitions[i]].set(True),
-                        lambda rr: rr,
-                        r)
-                return jax.lax.fori_loop(0, n_s, body, reach)
+        # Code below prunes unreachable states but it does so by changing the size of the transitions matrix, which is not Jit-compatible.
 
-            def cond(r): return jnp.any(step(r) != r)
-            def body(r): return step(r)
-            return jax.lax.while_loop(cond, body, init)
+        # # --- Step 3: Prune unreachable states ---
+        # def compute_reachable(start: int, transitions: jnp.ndarray) -> jnp.ndarray:
+        #     n_s, _ = transitions.shape
+        #     init = jnp.zeros((n_s,), dtype=bool).at[start].set(True)
 
-        reachable = compute_reachable(minimized_start, minimized_transitions)
+        #     def step(reach):
+        #         def body(i, r):
+        #             return jax.lax.cond(
+        #                 r[i],
+        #                 lambda rr: rr.at[transitions[i]].set(True),
+        #                 lambda rr: rr,
+        #                 r)
+        #         return jax.lax.fori_loop(0, n_s, body, reach)
 
-        # --- Step 4: Determine canonical block IDs ---
-        # Unique block representatives among reachable states
-        reps = jnp.unique(block[reachable])
-        # Ensure start block is first
-        others = reps[reps != minimized_start]
-        canonical_blocks = jnp.concatenate([jnp.array([minimized_start]), others])
+        #     def cond(r): return jnp.any(step(r) != r)
+        #     def body(r): return step(r)
+        #     return jax.lax.while_loop(cond, body, init)
 
-        # --- Step 5: Build final DFA with start=0 and blocks ordered as canonical_blocks ---
-        # Map each old block to new index
-        old_to_new = jnp.full((n_states,), -1, dtype=jnp.int32)
-        old_to_new = old_to_new.at[canonical_blocks].set(jnp.arange(canonical_blocks.shape[0], dtype=jnp.int32))
+        # reachable = compute_reachable(minimized_start, minimized_transitions)
 
-        # Rows: for each canonical block, take its transitions
-        final_transitions = old_to_new[minimized_transitions[canonical_blocks]]
-        final_labels = minimized_labels[canonical_blocks]
+        # # --- Step 4: Determine canonical block IDs ---
+        # # Unique block representatives among reachable states
+        # reps = jnp.unique(block[reachable])
+        # # Ensure start block is first
+        # others = reps[reps != minimized_start]
+        # canonical_blocks = jnp.concatenate([jnp.array([minimized_start]), others])
 
-        return DFAx(start=0,
-                    transitions=final_transitions,
-                    labels=final_labels)
+        # # --- Step 5: Build final DFA with start=0 and blocks ordered as canonical_blocks ---
+        # # Map each old block to new index
+        # old_to_new = jnp.full((n_states,), -1, dtype=jnp.int32)
+        # old_to_new = old_to_new.at[canonical_blocks].set(jnp.arange(canonical_blocks.shape[0], dtype=jnp.int32))
+
+        # # Rows: for each canonical block, take its transitions
+        # final_transitions = old_to_new[minimized_transitions[canonical_blocks]]
+        # final_labels = minimized_labels[canonical_blocks]
+
+        # return DFAx(start=0,
+        #             transitions=final_transitions,
+        #             labels=final_labels)
 
