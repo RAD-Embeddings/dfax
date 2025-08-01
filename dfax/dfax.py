@@ -29,9 +29,8 @@ class DFAx:
         block = jnp.where(self.labels, q_f, q_n)
 
         def iteration(state):
-            block, changed = state
+            block, _ = state
             new_leader = jnp.full((n_states,), -1, dtype=jnp.int32)
-
             qs = jnp.arange(n_states)
             as_ = jnp.arange(n_symbols)
             qas = jnp.stack(jnp.meshgrid(qs, as_, indexing="ij"), axis=-1).reshape(-1, 2)
@@ -52,62 +51,59 @@ class DFAx:
                 leader = b[q]
                 q2 = self.transitions[leader, a]
                 mismatch = b[q1] != b[q2]
-                new_block = jnp.where((new_leader[leader] != -1) & mismatch, new_leader[leader], b[q])
+                new_block = jnp.where((new_leader[leader] != -1) & mismatch,
+                                      new_leader[leader], b[q])
                 return b.at[q].set(new_block)
 
             new_block = jax.lax.fori_loop(0, qas.shape[0], reassign, block)
             return (new_block, jnp.any(new_block != block))
 
-        block, _ = jax.lax.while_loop(lambda s: s[1], lambda s: iteration((s[0], False)), (block, True))
+        block, _ = jax.lax.while_loop(lambda s: s[1],
+                                     lambda s: iteration((s[0], False)),
+                                     (block, True))
 
-        # --- Step 2: Collapse transitions through the block map ---
+        # --- Step 2: Collapse transitions and labels ---
         minimized_transitions = block[self.transitions]
         minimized_labels = self.labels[block]
         minimized_start = block[self.start]
 
         # --- Step 3: Prune unreachable states ---
         def compute_reachable(start: int, transitions: jnp.ndarray) -> jnp.ndarray:
-            n_states, n_symbols = transitions.shape
-            # initialize reachable mask
-            init = jnp.zeros((n_states,), dtype=bool).at[start].set(True)
+            n_s, _ = transitions.shape
+            init = jnp.zeros((n_s,), dtype=bool).at[start].set(True)
 
             def step(reach):
-                # for each state i, if reach[i] is True, mark all its successors reachable
-                def body(i, reach):
+                def body(i, r):
                     return jax.lax.cond(
-                        reach[i],
-                        lambda r: r.at[transitions[i]].set(True),
-                        lambda r: r,
-                        reach
-                    )
-                return jax.lax.fori_loop(0, n_states, body, reach)
+                        r[i],
+                        lambda rr: rr.at[transitions[i]].set(True),
+                        lambda rr: rr,
+                        r)
+                return jax.lax.fori_loop(0, n_s, body, reach)
 
-            def cond(reach):
-                next_ = step(reach)
-                return jnp.any(next_ != reach)
-
-            def body(reach):
-                return step(reach)
-
+            def cond(r): return jnp.any(step(r) != r)
+            def body(r): return step(r)
             return jax.lax.while_loop(cond, body, init)
 
+        reachable = compute_reachable(minimized_start, minimized_transitions)
 
+        # --- Step 4: Determine canonical block IDs ---
+        # Unique block representatives among reachable states
+        reps = jnp.unique(block[reachable])
+        # Ensure start block is first
+        others = reps[reps != minimized_start]
+        canonical_blocks = jnp.concatenate([jnp.array([minimized_start]), others])
 
+        # --- Step 5: Build final DFA with start=0 and blocks ordered as canonical_blocks ---
+        # Map each old block to new index
+        old_to_new = jnp.full((n_states,), -1, dtype=jnp.int32)
+        old_to_new = old_to_new.at[canonical_blocks].set(jnp.arange(canonical_blocks.shape[0], dtype=jnp.int32))
 
-        reachable_mask = compute_reachable(minimized_start, minimized_transitions)
+        # Rows: for each canonical block, take its transitions
+        final_transitions = old_to_new[minimized_transitions[canonical_blocks]]
+        final_labels = minimized_labels[canonical_blocks]
 
-        # --- Step 4: Relabel reachable states contiguously ---
-        reachable_indices = jnp.where(reachable_mask)[0]
-        old_to_new = jnp.full((n_states,), -1)
-        old_to_new = old_to_new.at[reachable_indices].set(jnp.arange(reachable_indices.shape[0]))
-
-        final_transitions = old_to_new[minimized_transitions[reachable_mask]]
-        final_labels = minimized_labels[reachable_mask]
-        final_start = old_to_new[minimized_start]
-
-        return DFAx(
-            start=final_start,
-            transitions=final_transitions,
-            labels=final_labels
-        )
+        return DFAx(start=0,
+                    transitions=final_transitions,
+                    labels=final_labels)
 
