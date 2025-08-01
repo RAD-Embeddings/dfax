@@ -1,0 +1,13 @@
+[project]
+name = "dfax"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "dfa>=4.7.1",
+    "dfa-samplers",
+]
+
+[tool.uv.sources]
+dfa-samplers = { path = "../dfa-samplers" }
