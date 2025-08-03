@@ -79,8 +79,8 @@ class DFAx:
 
         # --- Step 1: Partition refinement via naivePR --- 
         # initialize blocks only for non-sink states
-        q_f = jnp.argmax(self.labels)
-        q_n = jnp.argmin(self.labels)
+        q_f = jnp.argmax(jnp.where(~sink_mask, self.labels, 0))
+        q_n = jnp.argmin(jnp.where(~sink_mask, self.labels, 1))
         block = jnp.where(self.labels, q_f, q_n)
         # force sink states into their own “block” by using their own index
         block = jnp.where(sink_mask, jnp.arange(n_states), block)
