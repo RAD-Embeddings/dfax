@@ -2,15 +2,19 @@ import jax
 import random
 import jax.numpy as jnp
 from dfax import dfa2dfax, dfax2dfa
-from dfa_samplers import RADSampler
+# from dfa_samplers import RADSampler
+from dfax.samplers import ReachSampler, ReachAvoidSampler, RADSampler
 
 sampler = RADSampler()
+
+key = jax.random.PRNGKey(30)
 
 n = 1_000
 
 for i in range(n):
-	dfa = sampler.sample()
-	dfax = dfa2dfax(dfa)
+	key, subkey = jax.random.split(key)
+	dfax = sampler.sample(subkey)
+	dfa = dfax2dfa(dfax)
 
 	inputs = list(dfa.inputs)
 
