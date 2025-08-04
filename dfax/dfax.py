@@ -10,14 +10,12 @@ class DFAx:
     transitions: jnp.ndarray
     labels: jnp.ndarray
 
+    @jax.jit
     def advance(self, symbol: int) -> "DFAx":
-        new_state = self.transitions[self.start, symbol].item()
-        if new_state != self.start:
-            return DFAx(
-                start=new_state,
-                transitions=self.transitions,
-                labels=self.labels)
-        return self
+        return DFAx(
+            start=self.transitions[self.start, symbol],
+            transitions=self.transitions,
+            labels=self.labels)
 
     @jax.jit
     def n_states(self) -> int:
@@ -71,19 +69,43 @@ class DFAx:
         )
 
     @jax.jit
+    def prune(self) -> "DFAx":
+        n_states, n_tokens = self.transitions.shape
+
+        def compute_reachable(start: int, transitions: jnp.ndarray) -> jnp.ndarray:
+            init = jnp.zeros((n_states,), dtype=bool).at[start].set(True)
+
+            def step(reach):
+                def body(i, r):
+                    return jax.lax.cond(
+                        r[i],
+                        lambda rr: rr.at[transitions[i]].set(True),
+                        lambda rr: rr,
+                        r)
+                return jax.lax.fori_loop(0, n_states, body, reach)
+
+            def cond(r): return jnp.any(step(r) != r)
+            def body(r): return step(r)
+            return jax.lax.while_loop(cond, body, init)
+
+        _is_reach = compute_reachable(self.start, self.transitions)
+        is_reach = jnp.tile(_is_reach.reshape(-1, 1), (1, n_tokens))
+        pruned_transitions = jnp.where(is_reach, self.transitions, -1)
+
+        return DFAx(start=self.start,
+                    transitions=pruned_transitions,
+                    labels=self.labels)
+
+    @jax.jit
     def minimize(self) -> "DFAx":
         n_states, n_tokens = self.transitions.shape
 
-        # --- Identify sink/unreachable states once up front ---
-        sink_mask = jnp.all(self.transitions == -1, axis=1)  # shape (n_states,)
+        is_unreach = jnp.all(self.transitions == -1, axis=1)
 
-        # --- Step 1: Partition refinement via naivePR --- 
-        # initialize blocks only for non-sink states
-        q_f = jnp.argmax(jnp.where(~sink_mask, self.labels, 0))
-        q_n = jnp.argmin(jnp.where(~sink_mask, self.labels, 1))
+        q_f = jnp.argmax(jnp.where(is_unreach, 0, self.labels))
+        q_n = jnp.argmin(jnp.where(is_unreach, 1, self.labels))
         block = jnp.where(self.labels, q_f, q_n)
-        # force sink states into their own “block” by using their own index
-        block = jnp.where(sink_mask, jnp.arange(n_states), block)
+        block = jnp.where(is_unreach, jnp.arange(n_states), block)
 
         def iteration(state):
             block, _ = state
@@ -94,8 +116,7 @@ class DFAx:
 
             def elect(i, nl):
                 q, a = qas[i]
-                # skip sink rows entirely
-                nl = jax.lax.cond(sink_mask[q],
+                nl = jax.lax.cond(is_unreach[q],
                                   lambda nl: nl,
                                   lambda nl: nl.at[block[q]].set(
                                       jnp.where(
@@ -111,8 +132,7 @@ class DFAx:
 
             def reassign(i, b):
                 q, a = qas[i]
-                # skip sink rows
-                return jax.lax.cond(sink_mask[q],
+                return jax.lax.cond(is_unreach[q],
                                     lambda b: b,
                                     lambda b: b.at[q].set(
                                         jnp.where(
@@ -133,74 +153,17 @@ class DFAx:
             (block, True)
         )
 
-        # --- Step 2: Collapse transitions and labels ---
-        minimized_transitions = block[self.transitions]
-        minimized_labels      = self.labels[block]
         minimized_start       = block[self.start]
-
-        # --- Finally, put all-–1 sink rows back to –1 ---
-        minimized_transitions = jnp.where(sink_mask[:, None],
-                                          -1,
-                                          minimized_transitions)
-        minimized_labels = jnp.where(sink_mask,
+        minimized_labels      = jnp.where(is_unreach,
                                      self.labels,
-                                     minimized_labels)
+                                     self.labels[block])
+        minimized_transitions = jnp.where(is_unreach[:, None],
+                                          self.transitions, # Keep them -1
+                                          block[self.transitions])
 
-        # return DFAx(start=minimized_start,
-        #             transitions=minimized_transitions,
-        #             labels=minimized_labels)
+        min_dfax = DFAx(start=minimized_start,
+                        transitions=minimized_transitions,
+                        labels=minimized_labels).prune()
 
-
-        # Code below prunes unreachable states but it does so by changing the size of the transitions matrix, which is not Jit-compatible.
-
-        # --- Step 3: Prune unreachable states ---
-        def compute_reachable(start: int, transitions: jnp.ndarray) -> jnp.ndarray:
-            n_s, _ = transitions.shape
-            init = jnp.zeros((n_s,), dtype=bool).at[start].set(True)
-
-            def step(reach):
-                def body(i, r):
-                    return jax.lax.cond(
-                        r[i],
-                        lambda rr: rr.at[transitions[i]].set(True),
-                        lambda rr: rr,
-                        r)
-                return jax.lax.fori_loop(0, n_s, body, reach)
-
-            def cond(r): return jnp.any(step(r) != r)
-            def body(r): return step(r)
-            return jax.lax.while_loop(cond, body, init)
-
-        reachable = compute_reachable(minimized_start, minimized_transitions)
-
-        reach_mask = jnp.tile(reachable.reshape(-1, 1), (1, n_tokens))
-
-        transitions = jnp.where(reach_mask, minimized_transitions, -1)
-
-        return DFAx(start=minimized_start,
-                    transitions=transitions,
-                    labels=minimized_labels)
-
-        # print(transitions)
-        # input()
-
-        # # --- Step 4: Determine canonical block IDs ---
-        # # Unique block representatives among reachable states
-        # reps = jnp.unique(block[reachable])
-        # # Ensure start block is first
-        # others = reps[reps != minimized_start]
-        # canonical_blocks = jnp.concatenate([jnp.array([minimized_start]), others])
-
-        # # --- Step 5: Build final DFA with start=0 and blocks ordered as canonical_blocks ---
-        # # Map each old block to new index
-        # old_to_new = jnp.full((n_states,), -1, dtype=jnp.int32)
-        # old_to_new = old_to_new.at[canonical_blocks].set(jnp.arange(canonical_blocks.shape[0], dtype=jnp.int32))
-
-        # # Rows: for each canonical block, take its transitions
-        # final_transitions = old_to_new[minimized_transitions[canonical_blocks]]
-        # final_labels = minimized_labels[canonical_blocks]
-
-        # return DFAx(start=0,
-        #             transitions=final_transitions,
-        #             labels=final_labels)
+        return min_dfax
 

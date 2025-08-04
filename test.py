@@ -6,8 +6,10 @@ from dfax import dfa2dfax, dfax2dfa
 from dfax.samplers import ReachSampler, ReachAvoidSampler, RADSampler
 
 sampler = RADSampler()
+# sampler = ReachSampler()
+# sampler = ReachAvoidSampler()
 
-key = jax.random.PRNGKey(30)
+key = jax.random.PRNGKey(31)
 
 n = 1_000
 

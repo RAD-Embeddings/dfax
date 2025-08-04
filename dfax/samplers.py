@@ -4,7 +4,6 @@ import jax.numpy as jnp
 from flax import struct
 from dfax import DFAx
 from functools import partial
-# from dfax_mutate import change_transition
 
 # Base sampler: holds parameters
 @struct.dataclass
@@ -28,7 +27,7 @@ class DFASampler:
     def sample(self, key: chex.PRNGKey) -> DFAx:
         raise NotImplementedError
 
-# Reach-only sampler
+# Reach sampler
 @struct.dataclass
 class ReachSampler(DFASampler):
     prob_stutter: float = 0.9
@@ -37,28 +36,28 @@ class ReachSampler(DFASampler):
     def sample(self, key: chex.PRNGKey) -> DFAx:
         k1, k2 = jax.random.split(key)
         n = self._sample_n_reach(k1)
+        success = n-1
         transitions = -jnp.ones((self.max_size, self.n_tokens), dtype=jnp.int32)
         labels = jnp.zeros(self.max_size, dtype=bool)
-        success = n - 1
         labels = labels.at[success].set(True)
         transitions = transitions.at[success, :].set(success)
 
         def body_fn(i, carry):
             transitions, labels, key = carry
-            k_perm, k_rand = jax.random.split(key)
-            perm = jax.random.permutation(k_perm, jnp.arange(self.n_tokens))
+            key, k1, k2, k3 = jax.random.split(key, 4)
+            perm = jax.random.permutation(k1, jnp.arange(self.n_tokens))
             row = jnp.full(self.n_tokens, i, dtype=jnp.int32)
             row = row.at[perm[0]].set(i+1)
             rest = perm[1:]
-            r = jax.random.uniform(k_rand, (self.n_tokens-1,))
-            is_noop = r <= self.prob_stutter
-            row = row.at[rest[is_noop]].set(i)
-            row = row.at[rest[~is_noop]].set(i+1)
+            r = jax.random.uniform(k2, (self.n_tokens-1,))
+            choice = jax.random.bernoulli(k3, 0.5, (self.n_tokens-1,))
+            dest = jnp.where(r <= self.prob_stutter, i, i+1)
+            row = row.at[rest].set(dest)
             transitions = transitions.at[i].set(row)
-            return (transitions, labels, k_rand)
+            return (transitions, labels, key)
 
         transitions, labels, _ = jax.lax.fori_loop(0, n-1, body_fn, (transitions, labels, k2))
-        return DFAx(start=0, transitions=transitions, labels=labels)
+        return DFAx(start=0, transitions=transitions, labels=labels).minimize()
 
 # Reach-Avoid sampler
 @struct.dataclass
@@ -92,7 +91,7 @@ class ReachAvoidSampler(DFASampler):
             return (transitions, labels, key)
 
         transitions, labels, _ = jax.lax.fori_loop(0, n-2, body_fn, (transitions, labels, k2))
-        return DFAx(start=0, transitions=transitions, labels=labels)
+        return DFAx(start=0, transitions=transitions, labels=labels).minimize()
 
 # Reach-Avoid with random mutations
 @struct.dataclass
@@ -108,18 +107,31 @@ class RADSampler(DFASampler):
             prob_stutter=self.prob_stutter,
             p=self.p))
 
-    # @partial(jax.jit, static_argnums=(0,))
+    @partial(jax.jit, static_argnums=(0,))
     def sample(self, key: chex.PRNGKey) -> DFAx:
-        sample = None
-        while sample is None:
-            tmp = self.inner.sample(key)
+        key, subkey = jax.random.split(key)
+        candidate = self.inner.sample(subkey)
+
+        def cond_fun(state):
+            _, cand = state
+            return cand.n_states() <= 1
+
+        def body_fun(state):
+            key, cand = state
             key, subkey = jax.random.split(key)
-            num = int(jax.random.randint(subkey, (), 0, self.max_mutations+1))
-            for _ in range(num):
-                key, subkey = jax.random.split(key)
-                tmp = tmp.mutate(subkey)
+            num = jax.random.randint(subkey, (), 0, self.max_mutations + 1)
+
+            def step(i, carry):
+                k, tmp = carry
+                k, sk = jax.random.split(k)
+                tmp = tmp.mutate(sk)
                 tmp = tmp.make_accept_sink()
                 tmp = tmp.minimize()
-                if tmp.n_states() > 1:
-                    sample = tmp
-        return sample
+                return (k, tmp)
+
+            (key, cand) = jax.lax.fori_loop(0, num, step, (key, cand))
+            return (key, cand)
+
+        key, final_cand = jax.lax.while_loop(cond_fun, body_fun, (key, candidate))
+
+        return final_cand
