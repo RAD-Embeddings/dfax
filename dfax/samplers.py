@@ -37,7 +37,7 @@ class ReachSampler(DFASampler):
         k1, k2 = jax.random.split(key)
         n = self._sample_n_reach(k1)
         success = n-1
-        transitions = -jnp.ones((self.max_size, self.n_tokens), dtype=jnp.int32)
+        transitions = jnp.tile(jnp.arange(self.max_size).reshape(-1, 1), (1, self.n_tokens))
         labels = jnp.zeros(self.max_size, dtype=bool)
         labels = labels.at[success].set(True)
         transitions = transitions.at[success, :].set(success)
@@ -69,7 +69,7 @@ class ReachAvoidSampler(DFASampler):
         k1, k2 = jax.random.split(key)
         n = self._sample_n_reach(k1) + 1
         success, fail = n-2, n-1
-        transitions = -jnp.ones((self.max_size, self.n_tokens), dtype=jnp.int32)
+        transitions = jnp.tile(jnp.arange(self.max_size).reshape(-1, 1), (1, self.n_tokens))
         labels = jnp.zeros(self.max_size, dtype=bool)
         labels = labels.at[success].set(True)
         transitions = transitions.at[success, :].set(success)
