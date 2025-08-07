@@ -125,7 +125,7 @@ class RADSampler(DFASampler):
                 k, tmp = carry
                 k, sk = jax.random.split(k)
                 tmp = tmp.mutate(sk)
-                tmp = tmp.make_accept_sink()
+                tmp = tmp.sink_accepts()
                 tmp = tmp.minimize()
                 return (k, tmp)
 

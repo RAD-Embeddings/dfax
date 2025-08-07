@@ -2,6 +2,7 @@ from dfa import DFA
 from dfax import DFAx
 import jax.numpy as jnp
 
+
 def dfa2dfax(dfa: DFA) -> DFAx:
     states = dfa.states()
     inputs = dfa.inputs
@@ -14,8 +15,8 @@ def dfa2dfax(dfa: DFA) -> DFAx:
         labels=labels
     )
 
+
 def dfax2dfa(dfax: DFAx) -> DFA:
-    num_states = dfax.transitions.shape[0]
     inputs = set(range(dfax.transitions.shape[1]))
 
     def transition(s, a):
@@ -29,5 +30,5 @@ def dfax2dfa(dfax: DFAx) -> DFA:
         inputs=inputs,
         transition=transition,
         label=label,
-    ).minimize()
+    )
 

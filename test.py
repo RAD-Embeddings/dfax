@@ -9,7 +9,7 @@ sampler = RADSampler()
 # sampler = ReachSampler()
 # sampler = ReachAvoidSampler()
 
-key = jax.random.PRNGKey(31)
+key = jax.random.PRNGKey(30)
 
 n = 1_000
 
@@ -22,11 +22,12 @@ for i in range(n):
 
 	w = dfa.find_word()
 
+
 	for a in w:
 		dfa = dfa.advance([a]).minimize()
 		dfax = dfax.advance(a).minimize()
-		_dfa = dfax2dfa(dfax)
-		assert dfa == _dfa
+		# assert dfax == dfa2dfax(dfa)
+		assert dfax2dfa(dfax) == dfa
 
 	print(f"Test completed for {i + 1} samples.", end="\r")
 

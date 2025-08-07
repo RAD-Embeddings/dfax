@@ -11,6 +11,16 @@ class DFAx:
     labels: jnp.ndarray
 
     @jax.jit
+    def __eq__(self, other: "DFAx") -> jnp.ndarray:
+        self_n_states, self_n_tokens = self.transitions.shape
+        other_n_states, other_n_tokens = other.transitions.shape
+        # TODO: Add padding here!!
+        same_start = (self.start == other.start)
+        same_labels = jnp.all(self.labels == other.labels)
+        same_trans  = jnp.all(self.transitions == other.transitions)
+        return jnp.logical_and(jnp.logical_and(same_start, same_labels), same_trans)
+
+    @jax.jit
     def advance(self, symbol: int) -> "DFAx":
         return DFAx(
             start=self.transitions[self.start, symbol],
@@ -23,7 +33,6 @@ class DFAx:
 
     @jax.jit
     def mutate(self, key: chex.PRNGKey) -> "DFAx":
-
         n_states, n_tokens = self.transitions.shape
         key, k1, k2 = jax.random.split(key, 3)
 
@@ -50,7 +59,7 @@ class DFAx:
         )
 
     @jax.jit
-    def make_accept_sink(self) -> "DFAx":
+    def sink_accepts(self) -> "DFAx":
         n_states, n_tokens = self.transitions.shape
 
         accept_mask = jnp.tile(self.labels.reshape(-1, 1), (1, n_tokens))
@@ -171,9 +180,75 @@ class DFAx:
 
         min_dfax = DFAx(start=minimized_start,
                         transitions=minimized_transitions,
-                        labels=minimized_labels).prune()
+                        labels=minimized_labels).prune().canonicalize()
 
         return min_dfax
+
+    @jax.jit
+    def canonicalize(self) -> "DFAx":
+        n_states, n_tokens = self.transitions.shape
+
+        old_to_new = -jnp.ones(n_states, dtype=jnp.int32)
+        visited = jnp.zeros((n_states,), bool).at[self.start].set(True)
+        queue = (-jnp.ones((n_states,), dtype=jnp.int32)).at[0].set(self.start)
+        head = 0
+        tail = 1
+        count = 0
+
+        def cond(carry):
+            _, _, _, head, tail, _ = carry
+            return head != tail
+
+        def body(carry):
+            visited, old_to_new, queue, head, tail, count = carry
+            current_state = queue[head]
+            head = (head + 1) % n_states
+            old_to_new = old_to_new.at[current_state].set(count)
+            count += 1
+
+            next_states = self.transitions[current_state]
+
+            def push(i, carry):
+                visited, queue, tail, next_states = carry
+                next_state = next_states[i]
+                next_state_not_visited = jnp.logical_not(visited[next_state])
+                queue = jax.lax.cond(
+                    next_state_not_visited,
+                    lambda q: q.at[tail].set(next_state),
+                    lambda q: q,
+                    queue
+                )
+                tail = jax.lax.cond(
+                    next_state_not_visited,
+                    lambda t: (t + 1) % n_states,
+                    lambda t: t,
+                    tail
+                )
+                visited = visited.at[next_state].set(True)
+                return visited, queue, tail, next_states
+
+            visited, queue, tail, _ = jax.lax.fori_loop(0, n_tokens, push, (visited, queue, tail, next_states))
+
+            return visited, old_to_new, queue, head, tail, count
+
+        visited, old_to_new, queue, head, tail, count = jax.lax.while_loop(
+            cond,
+            body,
+            (visited, old_to_new, queue, head, tail, count)
+        )
+
+        safe_old_to_new = jnp.where(old_to_new >= 0, old_to_new, jnp.arange(n_states, dtype=jnp.int32))
+
+        start = safe_old_to_new[self.start]
+        transitions = self.transitions.at[safe_old_to_new].set(safe_old_to_new[self.transitions])
+        labels = self.labels.at[safe_old_to_new].set(self.labels)
+
+        return DFAx(
+            start=start,
+            transitions=transitions,
+            labels=labels
+        )
+
 
     @jax.jit
     def to_graph(self):
