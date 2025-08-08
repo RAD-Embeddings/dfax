@@ -9,11 +9,13 @@ def dfa2dfax(dfa: DFA) -> DFAx:
     start = dfa.start
     transitions = jnp.array([[dfa._transition(s, a) for a in inputs] for s in states])
     labels = jnp.array([dfa._label(s) for s in states])
-    return DFAx(
+    tmp = DFAx(
         start=start,
         transitions=transitions,
         labels=labels
     )
+    tmp = tmp.canonicalize()
+    return tmp
 
 
 def dfax2dfa(dfax: DFAx) -> DFA:

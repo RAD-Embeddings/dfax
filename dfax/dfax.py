@@ -12,13 +12,21 @@ class DFAx:
 
     @jax.jit
     def __eq__(self, other: "DFAx") -> jnp.ndarray:
-        self_n_states, self_n_tokens = self.transitions.shape
-        other_n_states, other_n_tokens = other.transitions.shape
-        # TODO: Add padding here!!
+
+        self_n_states, _ = self.transitions.shape
+        other_n_states, _ = other.transitions.shape
+
         same_start = (self.start == other.start)
-        same_labels = jnp.all(self.labels == other.labels)
-        same_trans  = jnp.all(self.transitions == other.transitions)
-        return jnp.logical_and(jnp.logical_and(same_start, same_labels), same_trans)
+
+        def check(i, carry):
+            current_check = jnp.logical_and(
+                jnp.array_equal(self.transitions[i], other.transitions[i]),
+                self.labels[i] == other.labels[i]
+            )
+            return jnp.logical_and(carry, current_check)
+        same_transitions_and_labels = jax.lax.fori_loop(0, jnp.min(jnp.array([self_n_states, other_n_states])), check, True)
+
+        return jnp.logical_and(same_start, same_transitions_and_labels)
 
     @jax.jit
     def advance(self, symbol: int) -> "DFAx":
@@ -192,7 +200,7 @@ class DFAx:
         visited = jnp.zeros((n_states,), bool).at[self.start].set(True)
         queue = (-jnp.ones((n_states,), dtype=jnp.int32)).at[0].set(self.start)
         head = 0
-        tail = 1
+        tail = (head + 1) % n_states
         count = 0
 
         def cond(carry):
@@ -211,19 +219,8 @@ class DFAx:
             def push(i, carry):
                 visited, queue, tail, next_states = carry
                 next_state = next_states[i]
-                next_state_not_visited = jnp.logical_not(visited[next_state])
-                queue = jax.lax.cond(
-                    next_state_not_visited,
-                    lambda q: q.at[tail].set(next_state),
-                    lambda q: q,
-                    queue
-                )
-                tail = jax.lax.cond(
-                    next_state_not_visited,
-                    lambda t: (t + 1) % n_states,
-                    lambda t: t,
-                    tail
-                )
+                queue = jnp.where(visited[next_state], queue, queue.at[tail].set(next_state))
+                tail = jnp.where(visited[next_state], tail, (tail + 1) % n_states)
                 visited = visited.at[next_state].set(True)
                 return visited, queue, tail, next_states
 
