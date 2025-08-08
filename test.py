@@ -25,7 +25,7 @@ for i in range(n):
 	for a in w:
 		dfa = dfa.advance([a]).minimize()
 		dfax = dfax.advance(a).minimize()
-		assert dfax == dfa2dfax(dfa)
+		assert dfax == dfa2dfax(dfa).canonicalize()
 		# assert dfax2dfa(dfax) == dfa
 
 	print(f"Test completed for {i + 1} samples.", end="\r")

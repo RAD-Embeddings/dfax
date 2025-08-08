@@ -14,7 +14,6 @@ def dfa2dfax(dfa: DFA) -> DFAx:
         transitions=transitions,
         labels=labels
     )
-    tmp = tmp.canonicalize()
     return tmp
 
 
