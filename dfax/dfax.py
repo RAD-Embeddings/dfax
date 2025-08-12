@@ -275,4 +275,19 @@ class DFAx:
 
         return node_features, edge_features, edge_index, current_state
 
+    @jax.jit
+    def reward(self, three_valued_semantics: bool = True) -> int:
+        _, n_tokens = self.transitions.shape
+
+        is_accept = self.labels[self.start]
+
+        start_row = self.transitions[self.start]
+        start_vec = jnp.full((n_tokens,), self.start, dtype=start_row.dtype)
+        is_sink = jnp.all(start_row == start_vec)
+
+        return jnp.where(three_valued_semantics,
+            jnp.where(is_accept,1, jnp.where(is_sink,-1,0)),
+            jnp.where(is_accept, 1, 0)
+        )
+
 
