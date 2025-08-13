@@ -84,31 +84,31 @@ class DFAx:
 
     @jax.jit
     def is_reach(self) -> jnp.ndarray:
-        n_states, _ = self.transitions.shape
+        n_states, n_tokens = self.transitions.shape
+        trans_flat = self.transitions.flatten()
+        reach_init = jnp.zeros((n_states,), dtype=bool).at[self.start].set(True)
 
-        def compute_reachable(start: int, transitions: jnp.ndarray) -> jnp.ndarray:
-            init = jnp.zeros((n_states,), dtype=bool).at[start].set(True)
+        def step(reach: jnp.ndarray) -> jnp.ndarray:
+            reach_repeat = jnp.repeat(reach, n_tokens)
+            dest_counts = jnp.zeros((n_states,), dtype=jnp.int32).at[trans_flat].add(reach_repeat)
+            return dest_counts > 0
 
-            def step(reach):
-                def body(i, r):
-                    return jax.lax.cond(
-                        r[i],
-                        lambda rr: rr.at[transitions[i]].set(True),
-                        lambda rr: rr,
-                        r)
-                return jax.lax.fori_loop(0, n_states, body, reach)
+        def cond(pair):
+            curr_reach, next_reach = pair
+            return jnp.any(curr_reach != next_reach)
 
-            def cond(r): return jnp.any(step(r) != r)
-            def body(r): return step(r)
-            return jax.lax.while_loop(cond, body, init)
+        def body(pair):
+            curr_reach, next_reach = pair
+            new_next_reach = step(next_reach)
+            return (next_reach, new_next_reach)
 
-        return compute_reachable(self.start, self.transitions)
+        reach, _ = jax.lax.while_loop(cond, body, (reach_init, step(reach_init)))
+        return reach
 
     @jax.jit
     def is_reach_tile(self) -> jnp.ndarray:
         _, n_tokens = self.transitions.shape
         return jnp.tile(self.is_reach().reshape(-1, 1), (1, n_tokens))
-
 
     @jax.jit
     def prune(self) -> "DFAx":
@@ -252,7 +252,6 @@ class DFAx:
             labels=labels
         )
 
-
     @jax.jit
     def to_graph(self): # TODO: Note that this is a different dfa encoding. Consider comparing it to the original one.
         n_states, n_tokens = self.transitions.shape
@@ -302,5 +301,4 @@ class DFAx:
             jnp.where(is_accept,1, jnp.where(is_sink,-1,0)),
             jnp.where(is_accept, 1, 0)
         )
-
 
