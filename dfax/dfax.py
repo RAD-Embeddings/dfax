@@ -35,7 +35,7 @@ class DFAx:
             transitions=self.transitions,
             labels=self.labels)
 
-    @jax.jit
+    @property
     def n_states(self) -> int:
         return jnp.sum(self.is_reach())
 
@@ -117,9 +117,12 @@ class DFAx:
         is_reach_tile = self.is_reach_tile()
         pruned_transitions = jnp.where(is_reach_tile, self.transitions, jnp.arange(n_states)[:, None])
 
+        is_reach = self.is_reach()
+        pruned_labels = jnp.where(is_reach, self.labels, False)
+
         return DFAx(start=self.start,
                     transitions=pruned_transitions,
-                    labels=self.labels)
+                    labels=pruned_labels)
 
     @jax.jit
     def minimize(self) -> "DFAx":
@@ -179,18 +182,14 @@ class DFAx:
         )
 
         minimized_start       = block[self.start]
-        minimized_labels      = jnp.where(is_reach,
-                                     self.labels[block],
-                                     self.labels)
-        minimized_transitions = jnp.where(is_reach[:, None],
-                                          block[self.transitions],
-                                          self.transitions)
+        minimized_labels      = self.labels[block]
+        minimized_transitions = block[self.transitions]
 
         min_dfax = DFAx(start=minimized_start,
                         transitions=minimized_transitions,
-                        labels=minimized_labels).prune().canonicalize()
+                        labels=minimized_labels)
 
-        return min_dfax
+        return min_dfax.prune().canonicalize()
 
     @jax.jit
     def canonicalize(self) -> "DFAx":
@@ -234,11 +233,18 @@ class DFAx:
             (visited, old_to_new, queue, head, tail, count)
         )
 
-        safe_old_to_new = jnp.where(old_to_new >= 0, old_to_new, jnp.arange(n_states, dtype=jnp.int32))
+        def fill(i, carry):
+            old_to_new, count = carry
+            cond = old_to_new[i] < 0
+            old_to_new = old_to_new.at[i].set(jnp.where(cond, count, old_to_new[i]))
+            count = jnp.where(cond, count + 1, count)
+            return old_to_new, count
 
-        start = safe_old_to_new[self.start]
-        transitions = self.transitions.at[safe_old_to_new].set(safe_old_to_new[self.transitions])
-        labels = self.labels.at[safe_old_to_new].set(self.labels)
+        old_to_new, _ = jax.lax.fori_loop(0, n_states, fill, (old_to_new, count))
+
+        start = old_to_new[self.start]
+        transitions = self.transitions.at[old_to_new].set(old_to_new[self.transitions])
+        labels = self.labels.at[old_to_new].set(self.labels)
 
         return DFAx(
             start=start,
@@ -248,7 +254,7 @@ class DFAx:
 
 
     @jax.jit
-    def to_graph(self):
+    def to_graph(self): # TODO: Note that this is a different dfa encoding. Consider comparing it to the original one.
         n_states, n_tokens = self.transitions.shape
 
         source_states = jnp.arange(n_states)
@@ -273,7 +279,14 @@ class DFAx:
 
         current_state = self.start
 
-        return node_features, edge_features, edge_index, current_state
+        graph = {
+            "node_features": node_features,
+            "edge_features": edge_features,
+            "edge_index": edge_index,
+            "current_state": current_state
+        }
+
+        return graph
 
     @jax.jit
     def reward(self, three_valued_semantics: bool = True) -> int:

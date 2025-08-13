@@ -13,6 +13,29 @@ class DFASampler:
     p: float | None = None
 
     @partial(jax.jit, static_argnums=(0,))
+    def sample(self, key: chex.PRNGKey) -> DFAx:
+        key, subkey = jax.random.split(key)
+        candidate = self._sample(subkey)
+
+        def cond_fun(carry):
+            _, candidate = carry
+            return candidate.n_states <= 1
+
+        def body_fun(carry):
+            key, _ = carry
+            key, subkey = jax.random.split(key)
+            candidate = self._sample(subkey)
+            return key, candidate
+
+        _, candidate = jax.lax.while_loop(cond_fun, body_fun, (key, candidate))
+
+        return candidate
+
+    @partial(jax.jit, static_argnums=(0,))
+    def _sample(self, key: chex.PRNGKey) -> DFAx:
+        raise NotImplementedError
+
+    @partial(jax.jit, static_argnums=(0,))
     def _sample_n_reach(self, key: chex.PRNGKey):
         if self.p is not None:
             values = jnp.arange(2, self.max_size-1)
@@ -23,19 +46,15 @@ class DFASampler:
         else:
             return jax.random.randint(key, (), 2, self.max_size-1)
 
-    @partial(jax.jit, static_argnums=(0,))
-    def sample(self, key: chex.PRNGKey) -> DFAx:
-        raise NotImplementedError
-
 # Reach sampler
 @struct.dataclass
 class ReachSampler(DFASampler):
     prob_stutter: float = 0.9
 
     @partial(jax.jit, static_argnums=(0,))
-    def sample(self, key: chex.PRNGKey) -> DFAx:
-        k1, k2 = jax.random.split(key)
-        n = self._sample_n_reach(k1)
+    def _sample(self, key: chex.PRNGKey) -> DFAx:
+        key, subkey = jax.random.split(key)
+        n = self._sample_n_reach(subkey)
         success = n-1
         transitions = jnp.tile(jnp.arange(self.max_size).reshape(-1, 1), (1, self.n_tokens))
         labels = jnp.zeros(self.max_size, dtype=bool)
@@ -56,7 +75,7 @@ class ReachSampler(DFASampler):
             transitions = transitions.at[i].set(row)
             return (transitions, labels, key)
 
-        transitions, labels, _ = jax.lax.fori_loop(0, n-1, body_fn, (transitions, labels, k2))
+        transitions, labels, _ = jax.lax.fori_loop(0, n-1, body_fn, (transitions, labels, key))
         return DFAx(start=0, transitions=transitions, labels=labels).minimize()
 
 # Reach-Avoid sampler
@@ -65,9 +84,9 @@ class ReachAvoidSampler(DFASampler):
     prob_stutter: float = 0.9
 
     @partial(jax.jit, static_argnums=(0,))
-    def sample(self, key: chex.PRNGKey) -> DFAx:
-        k1, k2 = jax.random.split(key)
-        n = self._sample_n_reach(k1) + 1
+    def _sample(self, key: chex.PRNGKey) -> DFAx:
+        key, subkey = jax.random.split(key)
+        n = self._sample_n_reach(subkey) + 1
         success, fail = n-2, n-1
         transitions = jnp.tile(jnp.arange(self.max_size).reshape(-1, 1), (1, self.n_tokens))
         labels = jnp.zeros(self.max_size, dtype=bool)
@@ -90,7 +109,7 @@ class ReachAvoidSampler(DFASampler):
             transitions = transitions.at[i].set(row)
             return (transitions, labels, key)
 
-        transitions, labels, _ = jax.lax.fori_loop(0, n-2, body_fn, (transitions, labels, k2))
+        transitions, labels, _ = jax.lax.fori_loop(0, n-2, body_fn, (transitions, labels, key))
         return DFAx(start=0, transitions=transitions, labels=labels).minimize()
 
 # Reach-Avoid with random mutations
@@ -101,37 +120,24 @@ class RADSampler(DFASampler):
     p: float | None = 0.5
 
     def __post_init__(self):
-        object.__setattr__(self, 'inner', ReachAvoidSampler(
+        object.__setattr__(self, 'reach_avoid_sampler', ReachAvoidSampler(
             n_tokens=self.n_tokens,
             max_size=self.max_size,
             prob_stutter=self.prob_stutter,
             p=self.p))
 
     @partial(jax.jit, static_argnums=(0,))
-    def sample(self, key: chex.PRNGKey) -> DFAx:
-        key, subkey = jax.random.split(key)
-        candidate = self.inner.sample(subkey)
+    def _sample(self, key: chex.PRNGKey) -> DFAx:
+        key, k1, k2 = jax.random.split(key, 3)
+        candidate = self.reach_avoid_sampler._sample(k1)
+        n_mutations = jax.random.choice(k2, self.max_mutations)
 
-        def cond_fun(state):
-            _, cand = state
-            return cand.n_states() <= 1
+        def derive(i, carry):
+            k, cand = carry
+            k, sk = jax.random.split(k)
+            return k, cand.mutate(sk).sink_accepts().minimize()
 
-        def body_fun(state):
-            key, cand = state
-            key, subkey = jax.random.split(key)
-            num = jax.random.randint(subkey, (), 0, self.max_mutations + 1)
+        _, candidate = jax.lax.fori_loop(0, n_mutations, derive, (key, candidate))
 
-            def step(i, carry):
-                k, tmp = carry
-                k, sk = jax.random.split(k)
-                tmp = tmp.mutate(sk)
-                tmp = tmp.sink_accepts()
-                tmp = tmp.minimize()
-                return (k, tmp)
+        return candidate
 
-            (key, cand) = jax.lax.fori_loop(0, num, step, (key, cand))
-            return (key, cand)
-
-        key, final_cand = jax.lax.while_loop(cond_fun, body_fun, (key, candidate))
-
-        return final_cand

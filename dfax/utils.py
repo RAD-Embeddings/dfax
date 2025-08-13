@@ -1,3 +1,4 @@
+import jax
 from dfa import DFA
 from dfax import DFAx
 import jax.numpy as jnp
@@ -32,4 +33,25 @@ def dfax2dfa(dfax: DFAx) -> DFA:
         transition=transition,
         label=label,
     )
+
+@jax.jit
+def batch2graph(
+    batch
+):
+    if batch["node_features"].ndim == 2 and batch["edge_features"].ndim == 2 and batch["edge_index"].ndim == 2 and batch["current_state"].ndim == 1:
+        return batch
+
+    batch_size, n_nodes, _ = batch["node_features"].shape
+    node_features = jnp.concatenate(batch["node_features"])
+    edge_features = jnp.concatenate(batch["edge_features"])
+    offset = (jnp.arange(batch_size, dtype=jnp.int32) * n_nodes)
+    edge_index = jnp.concatenate(batch["edge_index"] + offset[:, None, None], axis=1)
+    current_state = batch["current_state"] + offset
+    graph = {
+        "node_features": node_features,
+        "edge_features": edge_features,
+        "edge_index": edge_index,
+        "current_state": current_state
+    }
+    return graph
 
