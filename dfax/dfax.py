@@ -26,12 +26,10 @@ def DFAx(start, transitions, labels):
 
     is_reach, _ = jax.lax.while_loop(cond, body, (is_reach_init, step(is_reach_init)))
 
-    return _DFAx(
-        start=start,
-        transitions=transitions,
-        labels=labels,
-        is_reach=is_reach
-    )
+    return _DFAx(start=start,
+                 transitions=transitions,
+                 labels=labels,
+                 is_reach=is_reach)
 
 
 @struct.dataclass
@@ -59,23 +57,18 @@ class _DFAx:
 
     @jax.jit
     def __eq__(self, other: "DFAx") -> jnp.ndarray:
-        same_start = (self.start == other.start)
+        n = min(self.max_n_states, other.max_n_states)
 
-        def check(i, carry):
-            current_check = jnp.logical_and(
-                jnp.array_equal(self.transitions[i], other.transitions[i]),
-                self.labels[i] == other.labels[i]
-            )
-            return jnp.logical_and(carry, current_check)
-
-        same_transitions_and_labels = jax.lax.fori_loop(
-            0,
-            jnp.min(jnp.array([self.max_n_states, other.max_n_states])),
-            check,
-            True
+        start_eq = (self.start == other.start)
+        transitions_eq = jnp.where(
+            self.n_tokens == other.n_tokens,
+            jnp.all(self.transitions[:n] == other.transitions[:n]),
+            False
         )
+        labels_eq = jnp.all(self.labels[:n] == other.labels[:n])
 
-        return jnp.logical_and(same_start, same_transitions_and_labels)
+        return jnp.logical_and(start_eq, jnp.logical_and(transitions_eq, labels_eq))
+
 
     @jax.jit
     def advance(self, symbol: int) -> "DFAx":
@@ -103,11 +96,9 @@ class _DFAx:
 
         transitions = self.transitions.at[s, a].set(t)
 
-        return DFAx(
-            start=self.start,
-            transitions=transitions,
-            labels=self.labels
-        )
+        return DFAx(start=self.start,
+                    transitions=transitions,
+                    labels=self.labels)
 
     @jax.jit
     def sink_accepts(self) -> "DFAx":
@@ -134,49 +125,62 @@ class _DFAx:
 
     @jax.jit
     def minimize(self) -> "DFAx":
+        return self.naivePR().prune().canonicalize()
+
+    @jax.jit
+    def naivePR(self) -> "DFAx":
         q_f = jnp.argmax(jnp.where(self.is_reach, self.labels, 0))
         q_n = jnp.argmin(jnp.where(self.is_reach, self.labels, 1))
         block = jnp.where(self.labels, q_f, q_n)
         block = jnp.where(self.is_reach, block, jnp.arange(self.max_n_states))
 
+        qs = jnp.arange(self.max_n_states)
+        as_ = jnp.arange(self.n_tokens)
+        qas = jnp.stack(jnp.meshgrid(qs, as_, indexing="ij"), axis=-1).reshape(-1, 2)
+
         def iteration(state):
             block, _ = state
+
+            def elect(q_a):
+                q, a = q_a
+                return jax.lax.cond(
+                    self.is_reach[q],
+                    lambda _: (
+                        block[q],
+                        jnp.where(
+                            block[self.transitions[q, a]] != block[self.transitions[block[q], a]],
+                            q,
+                            -1
+                        )
+                    ),
+                    lambda _: (block[q], -1),
+                    operand=None
+                )
+
+            blk_idx, leaders = jax.vmap(elect)(qas)
             new_leader = jnp.full((self.max_n_states,), -1, dtype=jnp.int32)
-            qs = jnp.arange(self.max_n_states)
-            as_ = jnp.arange(self.n_tokens)
-            qas = jnp.stack(jnp.meshgrid(qs, as_, indexing="ij"), axis=-1).reshape(-1, 2)
+            new_leader = new_leader.at[blk_idx].set(jnp.where(leaders != -1, leaders, new_leader[blk_idx]))
 
-            def elect(i, nl):
-                q, a = qas[i]
-                return jax.lax.cond(self.is_reach[q],
-                                    lambda nl: nl.at[block[q]].set(
-                                        jnp.where(
-                                            block[self.transitions[q, a]] !=
-                                            block[self.transitions[block[q], a]],
-                                            q,
-                                            nl[block[q]]
-                                        )
-                                    ),
-                                    lambda nl: nl,
-                                    nl)
+            def reassign(q_a):
+                q, a = q_a
+                return jax.lax.cond(
+                    self.is_reach[q],
+                    lambda _: (
+                        q,
+                        jnp.where(
+                            (new_leader[block[q]] != -1)
+                            & (block[self.transitions[q, a]] != block[self.transitions[block[q], a]]),
+                            new_leader[block[q]],
+                            block[q]
+                        )
+                    ),
+                    lambda _: (q, block[q]),
+                    operand=None
+                )
 
-            new_leader = jax.lax.fori_loop(0, qas.shape[0], elect, new_leader)
+            qs_idx, new_vals = jax.vmap(reassign)(qas)
+            new_block = block.at[qs_idx].set(new_vals)
 
-            def reassign(i, b):
-                q, a = qas[i]
-                return jax.lax.cond(self.is_reach[q],
-                                    lambda b: b.at[q].set(
-                                        jnp.where(
-                                            (new_leader[block[q]] != -1)
-                                            & (b[self.transitions[q, a]] != b[self.transitions[block[q], a]]),
-                                            new_leader[block[q]],
-                                            b[q]
-                                        )
-                                    ),
-                                    lambda b: b,
-                                    b)
-
-            new_block = jax.lax.fori_loop(0, qas.shape[0], reassign, block)
             return (new_block, jnp.any(new_block != block))
 
         block, _ = jax.lax.while_loop(
@@ -189,20 +193,18 @@ class _DFAx:
         minimized_labels      = self.labels[block]
         minimized_transitions = block[self.transitions]
 
-        min_dfax = DFAx(start=minimized_start,
-                        transitions=minimized_transitions,
-                        labels=minimized_labels)
-
-        return min_dfax.prune().canonicalize()
+        return DFAx(start=minimized_start,
+                    transitions=minimized_transitions,
+                    labels=minimized_labels)
 
     @jax.jit
     def canonicalize(self) -> "DFAx":
-        old_to_new = -jnp.ones(self.max_n_states, dtype=jnp.int32).at[self.start].set(0)
-        visited = jnp.zeros((self.max_n_states,), bool).at[self.start].set(True)
-        queue = (-jnp.ones((self.max_n_states,), dtype=jnp.int32)).at[0].set(self.start)
-        head = 0
-        tail = (head + 1) % self.max_n_states
-        count = 0
+        old_to_new = (-jnp.ones((self.max_n_states,), dtype=jnp.int32)).at[self.start].set(0)
+        visited    = jnp.zeros((self.max_n_states,), dtype=bool).at[self.start].set(True)
+        queue      = (-jnp.ones((self.max_n_states,), dtype=jnp.int32)).at[0].set(self.start)
+        head       = 0
+        tail       = (head + 1) % self.max_n_states
+        count      = 0
 
         def cond(carry):
             _, _, _, head, tail, _ = carry
@@ -210,49 +212,49 @@ class _DFAx:
 
         def body(carry):
             visited, old_to_new, queue, head, tail, count = carry
+
             current_state = queue[head]
             head = (head + 1) % self.max_n_states
+
             old_to_new = old_to_new.at[current_state].set(count)
             count += 1
 
             next_states = self.transitions[current_state]
 
             def push(i, carry):
-                visited, queue, tail, next_states = carry
-                next_state = next_states[i]
-                queue = jnp.where(visited[next_state], queue, queue.at[tail].set(next_state))
-                tail = jnp.where(visited[next_state], tail, (tail + 1) % self.max_n_states)
-                visited = visited.at[next_state].set(True)
-                return visited, queue, tail, next_states
+                visited, queue, tail = carry
+                ns = next_states[i]
+                unseen = jnp.logical_not(visited[ns])
 
-            visited, queue, tail, _ = jax.lax.fori_loop(0, self.n_tokens, push, (visited, queue, tail, next_states))
+                queue = queue.at[tail].set(jnp.where(unseen, ns, queue[tail]))
+                tail  = (tail + unseen) % self.max_n_states
+
+                visited = visited.at[ns].set(True)
+                return visited, queue, tail
+
+            visited, queue, tail = jax.lax.fori_loop(
+                0, self.n_tokens, push, (visited, queue, tail)
+            )
 
             return visited, old_to_new, queue, head, tail, count
 
         visited, old_to_new, queue, head, tail, count = jax.lax.while_loop(
-            cond,
-            body,
-            (visited, old_to_new, queue, head, tail, count)
+            cond, body, (visited, old_to_new, queue, head, tail, count)
         )
 
-        def fill(i, carry):
-            old_to_new, count = carry
-            cond = old_to_new[i] < 0
-            old_to_new = old_to_new.at[i].set(jnp.where(cond, count, old_to_new[i]))
-            count = jnp.where(cond, count + 1, count)
-            return old_to_new, count
+        mask = (old_to_new < 0)
+        ranks = jnp.cumsum(mask) - 1
+        fill_vals = count + ranks
+        old_to_new = jnp.where(mask, fill_vals, old_to_new)
 
-        old_to_new, _ = jax.lax.fori_loop(0, self.max_n_states, fill, (old_to_new, count))
+        start        = old_to_new[self.start]
+        transitions  = self.transitions.at[old_to_new].set(old_to_new[self.transitions])
+        labels       = self.labels.at[old_to_new].set(self.labels)
 
-        start = old_to_new[self.start]
-        transitions = self.transitions.at[old_to_new].set(old_to_new[self.transitions])
-        labels = self.labels.at[old_to_new].set(self.labels)
+        return DFAx(start=start,
+                    transitions=transitions,
+                    labels=labels)
 
-        return DFAx(
-            start=start,
-            transitions=transitions,
-            labels=labels
-        )
 
     @jax.jit
     def to_graph(self):

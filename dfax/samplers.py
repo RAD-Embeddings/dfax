@@ -119,15 +119,17 @@ class RADSampler(DFASampler):
     prob_stutter: float = 0.9
     p: float | None = 0.5
 
-    @partial(jax.jit, static_argnums=(0,))
-    def _sample(self, key: chex.PRNGKey) -> DFAx:
-        key, k1, k2 = jax.random.split(key, 3)
-        candidate = ReachAvoidSampler(
+    def __post_init__(self):
+        object.__setattr__(self, "reach_avoid_sampler", ReachAvoidSampler(
             n_tokens=self.n_tokens,
             max_size=self.max_size,
             prob_stutter=self.prob_stutter,
-            p=self.p
-        )._sample(k1)
+            p=self.p))
+
+    @partial(jax.jit, static_argnums=(0,))
+    def _sample(self, key: chex.PRNGKey) -> DFAx:
+        key, k1, k2 = jax.random.split(key, 3)
+        candidate = self.reach_avoid_sampler._sample(k1)
         n_mutations = jax.random.choice(k2, self.max_mutations)
 
         def derive(i, carry):
