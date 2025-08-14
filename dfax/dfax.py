@@ -278,13 +278,12 @@ class _DFAx:
 
         node_features = jnp.stack([is_init, is_accept, is_reject], axis=1).astype(jnp.float32)
 
-        current_state = self.start
-
         graph = {
             "node_features": node_features,
             "edge_features": edge_features,
             "edge_index": edge_index,
-            "current_state": current_state
+            "current_state": self.start,
+            "n_states": jnp.full(self.max_n_states, self.n_states)
         }
 
         return graph
