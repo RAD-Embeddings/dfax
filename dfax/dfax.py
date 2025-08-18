@@ -282,7 +282,7 @@ class _DFAx:
             "node_features": node_features,
             "edge_features": edge_features,
             "edge_index": edge_index,
-            "current_state": self.start,
+            "current_state": jnp.array([self.start]),
             "n_states": jnp.full(self.max_n_states, self.n_states)
         }
 
