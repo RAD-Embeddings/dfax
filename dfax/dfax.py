@@ -73,7 +73,7 @@ class _DFAx:
     @jax.jit
     def advance(self, symbol: int) -> "DFAx":
         return DFAx(
-            start=self.transitions[self.start, symbol],
+            start=jnp.where(symbol < 0, self.start, self.transitions[self.start, symbol]),
             transitions=self.transitions,
             labels=self.labels)
 
