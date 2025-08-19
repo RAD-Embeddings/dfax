@@ -140,47 +140,39 @@ class _DFAx:
 
         def iteration(state):
             block, _ = state
-
-            def elect(q_a):
-                q, a = q_a
-                return jax.lax.cond(
-                    self.is_reach[q],
-                    lambda _: (
-                        block[q],
-                        jnp.where(
-                            block[self.transitions[q, a]] != block[self.transitions[block[q], a]],
-                            q,
-                            -1
-                        )
-                    ),
-                    lambda _: (block[q], -1),
-                    operand=None
-                )
-
-            blk_idx, leaders = jax.vmap(elect)(qas)
             new_leader = jnp.full((self.max_n_states,), -1, dtype=jnp.int32)
-            new_leader = new_leader.at[blk_idx].set(jnp.where(leaders != -1, leaders, new_leader[blk_idx]))
 
-            def reassign(q_a):
-                q, a = q_a
-                return jax.lax.cond(
-                    self.is_reach[q],
-                    lambda _: (
-                        q,
-                        jnp.where(
-                            (new_leader[block[q]] != -1)
-                            & (block[self.transitions[q, a]] != block[self.transitions[block[q], a]]),
-                            new_leader[block[q]],
-                            block[q]
-                        )
-                    ),
-                    lambda _: (q, block[q]),
-                    operand=None
-                )
+            def elect(i, nl):
+                q, a = qas[i]
+                return jax.lax.cond(self.is_reach[q],
+                                    lambda nl: nl.at[block[q]].set(
+                                        jnp.where(
+                                            block[self.transitions[q, a]] !=
+                                            block[self.transitions[block[q], a]],
+                                            q,
+                                            nl[block[q]]
+                                        )
+                                    ),
+                                    lambda nl: nl,
+                                    nl)
 
-            qs_idx, new_vals = jax.vmap(reassign)(qas)
-            new_block = block.at[qs_idx].set(new_vals)
+            new_leader = jax.lax.fori_loop(0, qas.shape[0], elect, new_leader)
 
+            def reassign(i, b):
+                q, a = qas[i]
+                return jax.lax.cond(self.is_reach[q],
+                                    lambda b: b.at[q].set(
+                                        jnp.where(
+                                            (new_leader[block[q]] != -1)
+                                            & (b[self.transitions[q, a]] != b[self.transitions[block[q], a]]),
+                                            new_leader[block[q]],
+                                            b[q]
+                                        )
+                                    ),
+                                    lambda b: b,
+                                    b)
+
+            new_block = jax.lax.fori_loop(0, qas.shape[0], reassign, block)
             return (new_block, jnp.any(new_block != block))
 
         block, _ = jax.lax.while_loop(
@@ -254,7 +246,6 @@ class _DFAx:
         return DFAx(start=start,
                     transitions=transitions,
                     labels=labels)
-
 
     @jax.jit
     def to_graph(self):
