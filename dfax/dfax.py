@@ -265,15 +265,33 @@ class _DFAx:
             self.transitions[:, None, :] == jnp.arange(self.max_n_states)[None, :, None]
         ).astype(jnp.float32).reshape(-1, self.n_tokens)
         
-        is_init = jnp.arange(self.max_n_states) == self.start
-        is_accept = self.labels
-        is_reject = jnp.all(
-            jnp.logical_and(self.transitions == jnp.arange(self.max_n_states)[:, None], # has all loops
-                            jnp.logical_not(self.labels[:, None])), # not accepting
-            axis=1
+        is_init = jnp.logical_and(
+            self.is_reach,
+            jnp.arange(self.max_n_states) == self.start
+        )
+        is_accept = jnp.logical_and(
+            self.is_reach,
+            self.labels
+        )
+        is_reject = jnp.logical_and(
+            self.is_reach,
+            jnp.all(
+                jnp.logical_and(
+                    self.transitions == jnp.arange(self.max_n_states)[:, None], # has all loops
+                    jnp.logical_not(self.labels[:, None]) # not accepting
+                ),
+                axis=1
+            )
+        )
+        is_non_terminal = jnp.logical_and(
+            self.is_reach,
+            jnp.logical_and(
+                jnp.logical_not(is_accept),
+                jnp.logical_not(is_reject)
+            )
         )
 
-        node_features = jnp.stack([is_init, is_accept, is_reject], axis=1).astype(jnp.float32)
+        node_features = jnp.stack([is_init, is_accept, is_reject, is_non_terminal], axis=1).astype(jnp.float32)
 
         graph = {
             "node_features": node_features,
