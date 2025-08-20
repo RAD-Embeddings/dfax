@@ -291,10 +291,11 @@ class _DFAx:
 
         edge_features = jnp.logical_and(
             self.is_reach[:, None, None],
-            self.transitions[:, None, :] == jnp.arange(self.max_n_states)[None, :, None]
+            self.transitions[:, None, :] == jnp.arange(self.max_n_states)[None, :, None] # one hot tokens
         ).astype(jnp.float32).reshape(-1, self.n_tokens)
 
-        edge_features = jnp.concatenate([node_features[srcs], edge_features, node_features[tgts]], axis=-1)
+        mask = jnp.any(edge_features != 0, axis=-1)[:, None]
+        edge_features = jnp.concatenate([node_features[srcs] * mask, edge_features, node_features[tgts] * mask], axis=-1)
 
         graph = {
             "node_features": node_features,
