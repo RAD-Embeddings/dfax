@@ -260,11 +260,6 @@ class _DFAx:
         tgts = tgts.flatten()
 
         edge_index = jnp.stack([srcs, tgts])
-
-        edge_features = jnp.logical_and(
-            self.is_reach[:, None, None],
-            self.transitions[:, None, :] == jnp.arange(self.max_n_states)[None, :, None]
-        ).astype(jnp.float32).reshape(-1, self.n_tokens)
         
         is_init = jnp.logical_and(
             self.is_reach,
@@ -293,6 +288,13 @@ class _DFAx:
         )
 
         node_features = jnp.stack([is_init, is_accept, is_reject, is_non_terminal], axis=1).astype(jnp.float32)
+
+        edge_features = jnp.logical_and(
+            self.is_reach[:, None, None],
+            self.transitions[:, None, :] == jnp.arange(self.max_n_states)[None, :, None]
+        ).astype(jnp.float32).reshape(-1, self.n_tokens)
+
+        edge_features = jnp.concatenate([node_features[srcs], edge_features, node_features[tgts]], axis=-1)
 
         graph = {
             "node_features": node_features,
