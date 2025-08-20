@@ -261,7 +261,8 @@ class _DFAx:
 
         edge_index = jnp.stack([srcs, tgts])
 
-        edge_features = (
+        edge_features = jnp.logical_and(
+            self.is_reach[:, None, None],
             self.transitions[:, None, :] == jnp.arange(self.max_n_states)[None, :, None]
         ).astype(jnp.float32).reshape(-1, self.n_tokens)
         
