@@ -136,7 +136,12 @@ class RADSampler(DFASampler):
             k, cand = carry
             k, sk = jax.random.split(k)
             new_cand = cand.mutate(sk).sink_accepts().minimize()
-            cand = jnp.where(new_cand.n_states <= 1, cand, new_cand)
+            cand = jax.lax.cond(
+                new_cand.n_states <= 1,
+                lambda _: cand,
+                lambda _: new_cand,
+                operand=None
+            )
             return k, cand
 
         _, candidate = jax.lax.fori_loop(0, n_mutations, derive, (key, candidate))
