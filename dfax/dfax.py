@@ -254,7 +254,7 @@ class _DFAx:
 
     @jax.jit
     def to_graph(self):
-        return self.to_graph_old()
+        return self.to_graph_new()
 
     @jax.jit
     def to_graph_new(self):
