@@ -130,12 +130,14 @@ class RADSampler(DFASampler):
     def _sample(self, key: chex.PRNGKey) -> DFAx:
         key, k1, k2 = jax.random.split(key, 3)
         candidate = self.reach_avoid_sampler._sample(k1)
-        n_mutations = jax.random.choice(k2, self.max_mutations)
+        n_mutations = jax.random.choice(k2, self.max_mutations + 1)
 
         def derive(i, carry):
             k, cand = carry
             k, sk = jax.random.split(k)
-            return k, cand.mutate(sk).sink_accepts().minimize()
+            new_cand = cand.mutate(sk).sink_accepts().minimize()
+            cand = jnp.where(new_cand.n_states <= 1, cand, new_cand)
+            return k, cand
 
         _, candidate = jax.lax.fori_loop(0, n_mutations, derive, (key, candidate))
 
