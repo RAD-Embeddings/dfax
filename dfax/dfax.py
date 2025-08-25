@@ -133,6 +133,7 @@ class _DFAx:
 
     @jax.jit
     def naivePR(self) -> "DFAx":
+        # Algorithm 2 from https://arxiv.org/pdf/2410.22764
         q_f = jnp.argmax(jnp.where(self.is_reach, self.labels, 0))
         q_n = jnp.argmin(jnp.where(self.is_reach, self.labels, 1))
         block = jnp.where(self.labels, q_f, q_n)
