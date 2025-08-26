@@ -61,10 +61,19 @@ def batch2graph(batch):
 @jax.jit
 def list2batch(graphs):
         node_features_batch = jnp.stack([graph["node_features"] for graph in graphs], axis=0)
+        node_features_batch = node_features_batch if node_features_batch.ndim == 3 else jnp.concatenate(node_features_batch, axis=0)
+
         edge_features_batch = jnp.stack([graph["edge_features"] for graph in graphs], axis=0)
+        edge_features_batch = edge_features_batch if edge_features_batch.ndim == 3 else jnp.concatenate(edge_features_batch, axis=0)
+
         edge_index_batch = jnp.stack([graph["edge_index"] for graph in graphs], axis=0)
+        edge_index_batch = edge_index_batch if edge_index_batch.ndim == 3 else jnp.concatenate(edge_index_batch, axis=0)
+
         current_state_batch = jnp.stack([graph["current_state"] for graph in graphs], axis=0)
+        current_state_batch = current_state_batch if current_state_batch.ndim == 2 else jnp.concatenate(current_state_batch, axis=0)
+
         n_states_batch = jnp.stack(jnp.array([graph["n_states"] for graph in graphs]), axis=0)
+        n_states_batch = n_states_batch if n_states_batch.ndim == 2 else jnp.concatenate(n_states_batch, axis=0)
 
         batch = {
             "node_features": node_features_batch,
