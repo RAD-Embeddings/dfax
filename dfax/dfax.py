@@ -8,28 +8,40 @@ from flax import struct
 def DFAx(start, transitions, labels):
     n_states, n_tokens = transitions.shape
     trans_flat = transitions.flatten()
-    is_reach_init = jnp.zeros((n_states,), dtype=bool).at[start].set(True)
 
-    def step(is_reach: jnp.ndarray) -> jnp.ndarray:
-        reach_repeat = jnp.repeat(is_reach, n_tokens)
+    is_reach_init = jnp.zeros((n_states,), dtype=bool).at[start].set(True)
+    dist_init = jnp.where(labels, 0, jnp.inf)
+
+    def step(pair):
+        prev_is_reach, dist = pair
+
+        reach_repeat = jnp.repeat(prev_is_reach, n_tokens)
         dest_counts = jnp.zeros((n_states,), dtype=jnp.int32).at[trans_flat].add(reach_repeat)
-        return dest_counts > 0
+        new_is_reach = dest_counts > 0
+
+        def relax(q, d):
+            neighbors = transitions[q]
+            min_neighbor = jnp.min(d[neighbors])
+            new_d = jnp.where(new_is_reach[q], jnp.minimum(d[q], 1 + min_neighbor), d[q])
+            return d.at[q].set(new_d)
+
+        new_dist = jax.lax.fori_loop(0, n_states, relax, dist)
+
+        return new_is_reach, new_dist
 
     def cond(pair):
-        prev_is_reach, curr_is_reach = pair
-        return jnp.any(prev_is_reach != curr_is_reach)
+        prev_is_reach, prev_dist = pair
+        new_is_reach, new_dist = step(pair)
+        changed = jnp.any(prev_is_reach != new_is_reach) | jnp.any(prev_dist != new_dist)
+        return changed
 
-    def body(pair):
-        prev_is_reach, curr_is_reach = pair
-        next_is_reach = step(curr_is_reach)
-        return (curr_is_reach, next_is_reach)
-
-    is_reach, _ = jax.lax.while_loop(cond, body, (is_reach_init, step(is_reach_init)))
+    is_reach, dist2accept = jax.lax.while_loop(cond, step, (is_reach_init, dist_init))
 
     return _DFAx(start=start,
                  transitions=transitions,
                  labels=labels,
-                 is_reach=is_reach)
+                 is_reach=is_reach,
+                 dist2accept=dist2accept)
 
 
 @struct.dataclass
@@ -38,6 +50,7 @@ class _DFAx:
     transitions: jnp.ndarray
     labels: jnp.ndarray
     is_reach: jnp.ndarray
+    dist2accept: jnp.ndarray
 
     @property
     def n_states(self):
