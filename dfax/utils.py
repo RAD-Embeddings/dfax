@@ -34,31 +34,9 @@ def dfax2dfa(dfax: DFAx) -> DFA:
         label=label,
     )
 
-# @jax.jit
-# def batch2graph(
-#     batch
-# ):
-#     if batch["node_features"].ndim == 2 and batch["edge_index"].ndim == 2 and batch["current_state"].ndim == 1:
-#         return batch
-
-#     batch_size, n_nodes, _ = batch["node_features"].shape
-#     node_features = jnp.concatenate(batch["node_features"])
-#     offset = (jnp.arange(batch_size, dtype=jnp.int32) * n_nodes)
-#     edge_index = jnp.concatenate(batch["edge_index"] + offset[:, None, None], axis=1)
-#     current_state = (batch["current_state"].reshape(batch_size, -1) + offset[:, None]).flatten()
-#     n_states = jnp.concatenate(batch["n_states"])
-#     graph = {
-#         "node_features": node_features,
-#         "edge_index": edge_index,
-#         "current_state": current_state,
-#         "n_states": n_states
-#     }
-#     return graph
 
 @jax.jit
-def batch2graph(
-    batch
-):
+def batch2graph(batch):
     if batch["node_features"].ndim == 2 and batch["edge_features"].ndim == 2 and batch["edge_index"].ndim == 2 and batch["current_state"].ndim == 1:
         return batch
 
@@ -69,6 +47,7 @@ def batch2graph(
     edge_index = jnp.concatenate(batch["edge_index"] + offset[:, None, None], axis=1)
     current_state = (batch["current_state"].reshape(batch_size, -1) + offset[:, None]).flatten()
     n_states = jnp.concatenate(batch["n_states"])
+
     graph = {
         "node_features": node_features,
         "edge_features": edge_features,
@@ -76,5 +55,24 @@ def batch2graph(
         "current_state": current_state,
         "n_states": n_states
     }
+
     return graph
+
+@jax.jit
+def list2batch(graphs):
+        node_features_batch = jnp.stack([graph["node_features"] for graph in graphs], axis=0)
+        edge_features_batch = jnp.stack([graph["edge_features"] for graph in graphs], axis=0)
+        edge_index_batch = jnp.stack([graph["edge_index"] for graph in graphs], axis=0)
+        current_state_batch = jnp.stack([graph["current_state"] for graph in graphs], axis=0)
+        n_states_batch = jnp.stack(jnp.array([graph["n_states"] for graph in graphs]), axis=0)
+
+        batch = {
+            "node_features": node_features_batch,
+            "edge_features": edge_features_batch,
+            "edge_index": edge_index_batch,
+            "current_state": current_state_batch,
+            "n_states": n_states_batch,
+        }
+
+        return batch
 
