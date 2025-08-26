@@ -41,7 +41,7 @@ def DFAx(start, transitions, labels):
                  transitions=transitions,
                  labels=labels,
                  is_reach=is_reach,
-                 dist2accept=dist2accept)
+                 dist2accept=dist2accept[start])
 
 
 @struct.dataclass
@@ -50,7 +50,7 @@ class _DFAx:
     transitions: jnp.ndarray
     labels: jnp.ndarray
     is_reach: jnp.ndarray
-    dist2accept: jnp.ndarray
+    dist2accept: int
 
     @property
     def n_states(self):
