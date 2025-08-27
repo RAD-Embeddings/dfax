@@ -105,6 +105,37 @@ class _DFAx:
                     labels=self.labels)
 
     @jax.jit
+    def mutate_reject_lang(self, key: chex.PRNGKey) -> "DFAx":
+        key, k1, k2 = jax.random.split(key, 3)
+
+        is_self_loop = self.transitions == jnp.arange(self.max_n_states)[:, None]
+        sa_mask = jnp.logical_and(
+            jnp.logical_and(self.is_reach_tile, is_self_loop),
+            jnp.logical_not(self.labels)[:, None]
+        ).flatten()
+
+        scores, indices = jax.lax.top_k(jnp.where(sa_mask, 1, 0), sa_mask.size)
+        num_valid = jnp.sum(scores > 0)
+        valid_idx = jax.random.randint(k1, (), 0, num_valid)
+        flat_idx = indices[valid_idx]
+        s, a = jnp.divmod(flat_idx, self.n_tokens)
+
+        is_sink = jnp.all(is_self_loop, axis=-1)
+        is_reject = jnp.logical_and.reduce(jnp.array([self.is_reach, is_sink, jnp.logical_not(self.labels)]))
+        t_mask = jnp.where(jnp.any(is_reject), is_reject, jnp.logical_not(self.is_reach))
+
+        scores, indices = jax.lax.top_k(jnp.where(t_mask, 1, 0), t_mask.size)
+        num_valid = jnp.sum(scores > 0)
+        valid_idx = jax.random.randint(k2, (), 0, num_valid)
+        t = indices[valid_idx]
+
+        transitions = self.transitions.at[s, a].set(t)
+
+        return DFAx(start=self.start,
+                    transitions=transitions,
+                    labels=self.labels)
+
+    @jax.jit
     def sink_accepts(self) -> "DFAx":
         accept_mask = jnp.tile(self.labels.reshape(-1, 1), (1, self.n_tokens))
         replace_mask = accept_mask & self.is_reach_tile

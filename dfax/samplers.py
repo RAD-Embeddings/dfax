@@ -14,37 +14,18 @@ class DFASampler:
 
     @partial(jax.jit, static_argnums=(0,))
     def sample(self, key: chex.PRNGKey) -> DFAx:
-        key, subkey = jax.random.split(key)
-        candidate = self._sample(subkey)
-
-        def cond_fun(carry):
-            _, candidate = carry
-            return candidate.n_states <= 1
-
-        def body_fun(carry):
-            key, _ = carry
-            key, subkey = jax.random.split(key)
-            candidate = self._sample(subkey)
-            return key, candidate
-
-        _, candidate = jax.lax.while_loop(cond_fun, body_fun, (key, candidate))
-
-        return candidate
-
-    @partial(jax.jit, static_argnums=(0,))
-    def _sample(self, key: chex.PRNGKey) -> DFAx:
         raise NotImplementedError
 
-    @partial(jax.jit, static_argnums=(0,))
-    def _sample_n_reach(self, key: chex.PRNGKey):
+    @partial(jax.jit, static_argnums=(0, 2))
+    def sample_n(self, key: chex.PRNGKey, lower_lound: int = 2):
         if self.p is not None:
-            values = jnp.arange(2, self.max_size-1)
+            values = jnp.arange(lower_lound, self.max_size + 1)
             weights = self.p ** values
             weights = weights / jnp.sum(weights)
             idx = jax.random.choice(key, values, p=weights)
             return idx
         else:
-            return jax.random.randint(key, (), 2, self.max_size-1)
+            return jax.random.randint(key, (), lower_lound, self.max_size + 1)
 
 # Reach sampler
 @struct.dataclass
@@ -52,9 +33,9 @@ class ReachSampler(DFASampler):
     prob_stutter: float = 0.9
 
     @partial(jax.jit, static_argnums=(0,))
-    def _sample(self, key: chex.PRNGKey) -> DFAx:
+    def sample(self, key: chex.PRNGKey) -> DFAx:
         key, subkey = jax.random.split(key)
-        n = self._sample_n_reach(subkey)
+        n = self.sample_n(subkey, lower_lound=2)
         success = n-1
         transitions = jnp.tile(jnp.arange(self.max_size).reshape(-1, 1), (1, self.n_tokens))
         labels = jnp.zeros(self.max_size, dtype=bool)
@@ -84,9 +65,9 @@ class ReachAvoidSampler(DFASampler):
     prob_stutter: float = 0.9
 
     @partial(jax.jit, static_argnums=(0,))
-    def _sample(self, key: chex.PRNGKey) -> DFAx:
+    def sample(self, key: chex.PRNGKey) -> DFAx:
         key, subkey = jax.random.split(key)
-        n = self._sample_n_reach(subkey) + 1
+        n = self.sample_n(subkey, lower_lound=3)
         success, fail = n-2, n-1
         transitions = jnp.tile(jnp.arange(self.max_size).reshape(-1, 1), (1, self.n_tokens))
         labels = jnp.zeros(self.max_size, dtype=bool)
@@ -115,9 +96,9 @@ class ReachAvoidSampler(DFASampler):
 # Reach-Avoid with random mutations
 @struct.dataclass
 class RADSampler(DFASampler):
-    max_mutations: int = 5
-    prob_stutter: float = 0.9
     p: float | None = 0.5
+    prob_stutter: float = 0.9
+    max_mutations: int = 5
 
     def __post_init__(self):
         object.__setattr__(self, "reach_avoid_sampler", ReachAvoidSampler(
@@ -127,9 +108,9 @@ class RADSampler(DFASampler):
             p=self.p))
 
     @partial(jax.jit, static_argnums=(0,))
-    def _sample(self, key: chex.PRNGKey) -> DFAx:
+    def sample(self, key: chex.PRNGKey) -> DFAx:
         key, k1, k2 = jax.random.split(key, 3)
-        candidate = self.reach_avoid_sampler._sample(k1)
+        candidate = self.reach_avoid_sampler.sample(k1)
         n_mutations = jax.random.choice(k2, self.max_mutations + 1)
 
         def derive(i, carry):
@@ -147,4 +128,41 @@ class RADSampler(DFASampler):
         _, candidate = jax.lax.fori_loop(0, n_mutations, derive, (key, candidate))
 
         return candidate
+
+# Conflicting task sampler for multi-agent envs
+@struct.dataclass
+class ConflictSampler(DFASampler):
+    n_agents: int = 2
+    prob_stutter: float = 1.0
+    max_mutations: int = 5
+
+    def __post_init__(self):
+        object.__setattr__(self, "reach_sampler", ReachSampler(
+            n_tokens=self.n_tokens,
+            max_size=self.max_size,
+            prob_stutter=self.prob_stutter,
+            p=self.p))
+
+    @partial(jax.jit, static_argnums=(0,))
+    def sample(self, key: chex.PRNGKey) -> DFAx:
+        key, k1, k2 = jax.random.split(key, 3)
+        candidate = self.reach_sampler.sample(k1)
+        n_mutations = jax.random.choice(k2, self.max_mutations + 1)
+
+        def derive(_, carry):
+            k, cands = carry
+            ks = jax.random.split(k, self.n_agents + 1)
+            k, sks = ks[0], ks[1:]
+            cands = tuple(cand.mutate_reject_lang(sk).minimize() for cand, sk in zip(cands, sks))
+            return k, cands
+
+        candidates = tuple(
+            DFAx(
+                start=candidate.start,
+                transitions=candidate.transitions,
+                labels=candidate.labels)
+            for _ in range(self.n_agents)
+        )
+        _, candidates = jax.lax.fori_loop(0, n_mutations, derive, (key, candidates))
+        return candidates
 
