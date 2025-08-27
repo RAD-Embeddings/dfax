@@ -394,5 +394,5 @@ class _DFAx:
         return jnp.where(three_valued_semantics,
             jnp.where(is_accept, 1, jnp.where(is_sink, -1, 0)),
             jnp.where(is_accept, 1, 0)
-        )
+        ).astype(jnp.float32)
 
