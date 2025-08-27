@@ -142,6 +142,7 @@ class ConflictSampler(DFASampler):
             max_size=self.max_size,
             prob_stutter=self.prob_stutter,
             p=self.p))
+        object.__setattr__(self, "agents", [f"agent_{i}" for i in range(self.n_agents)])
 
     @partial(jax.jit, static_argnums=(0,))
     def sample(self, key: chex.PRNGKey) -> DFAx:
@@ -153,16 +154,19 @@ class ConflictSampler(DFASampler):
             k, cands = carry
             ks = jax.random.split(k, self.n_agents + 1)
             k, sks = ks[0], ks[1:]
-            cands = tuple(cand.mutate_reject_lang(sk).minimize() for cand, sk in zip(cands, sks))
+            cands = {
+                agent: cands[agent].mutate_reject_lang(sk).minimize()
+                for agent, sk in zip(self.agents, sks)
+            }
             return k, cands
 
-        candidates = tuple(
-            DFAx(
+        candidates = {
+            agent: DFAx(
                 start=candidate.start,
                 transitions=candidate.transitions,
                 labels=candidate.labels)
-            for _ in range(self.n_agents)
-        )
+            for agent in self.agents
+        }
         _, candidates = jax.lax.fori_loop(0, n_mutations, derive, (key, candidates))
         return candidates
 

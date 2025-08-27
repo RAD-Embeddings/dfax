@@ -413,8 +413,6 @@ class _DFAx:
 
         return graph
 
-
-
     @jax.jit
     def reward(self, three_valued_semantics: bool = True) -> int:
         is_accept = self.labels[self.start]
