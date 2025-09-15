@@ -414,7 +414,7 @@ class _DFAx:
         return graph
 
     @jax.jit
-    def reward(self, three_valued_semantics: bool = True) -> int:
+    def reward(self, three_valued_semantics: bool = True) -> float:
         is_accept = self.labels[self.start]
         start_row = self.transitions[self.start]
         start_vec = jnp.full((self.n_tokens,), self.start, dtype=start_row.dtype)
