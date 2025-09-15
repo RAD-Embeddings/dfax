@@ -425,12 +425,3 @@ class _DFAx:
             jnp.where(is_accept, 1, 0)
         ).astype(jnp.float32)
 
-    @jax.jit
-    def potential(self, binary: bool = True) -> int:
-        is_positive = self.reward() >= 0
-        sign = ((+1) * is_positive + (-1) * (1 - is_positive))
-        return jnp.where(binary,
-            (self.n_states == 1) * sign,
-            (1/self.n_states) * sign
-        ).astype(jnp.float32)
-
