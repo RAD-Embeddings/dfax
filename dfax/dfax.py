@@ -421,7 +421,7 @@ class _DFAx:
         is_sink = jnp.all(start_row == start_vec)
 
         return jnp.where(three_valued_semantics,
-            jnp.where(is_accept, 1, jnp.where(is_sink, -1, 0)),
-            jnp.where(is_accept, 1, 0)
-        ).astype(jnp.float32)
+            jnp.where(is_accept, 1.0, jnp.where(is_sink, -1.0, 0.0)),
+            jnp.where(is_accept, 1.0, 0.0)
+        )
 
