@@ -290,10 +290,6 @@ class _DFAx:
 
     @jax.jit
     def to_graph(self):
-        return self.to_graph_new()
-
-    @jax.jit
-    def to_graph_new(self):
         srcs, tgts = jnp.meshgrid(jnp.arange(self.max_n_states), jnp.arange(self.max_n_states), indexing="ij")
         srcs = srcs.flatten()
         tgts = tgts.flatten()
@@ -342,73 +338,6 @@ class _DFAx:
             "edge_index": edge_index,
             "current_state": jnp.array([self.start]),
             "n_states": jnp.full(self.max_n_states, self.n_states)
-        }
-
-        return graph
-
-    @jax.jit
-    def to_graph_old(self):
-        feat_dim = self.n_tokens + 5 # final feature dimension
-
-        # DFA nodes
-        is_init = jnp.logical_and(self.is_reach, jnp.arange(self.max_n_states) == self.start)
-        is_accept = jnp.logical_and(self.is_reach, self.labels)
-        is_reject = jnp.logical_and(
-            self.is_reach,
-            jnp.all(
-                jnp.logical_and(
-                    self.transitions == jnp.arange(self.max_n_states)[:, None],
-                    jnp.logical_not(self.labels[:, None])
-                ),
-                axis=1
-            )
-        )
-        is_actual_dfa_state = self.is_reach
-        is_edge_state = jnp.zeros((self.max_n_states,), dtype=bool)
-
-        dfa_node_features = jnp.stack(
-            [is_init, is_accept, is_reject, is_actual_dfa_state, is_edge_state], axis=1
-        ).astype(jnp.float32)
-
-        # Pad DFA features to size feat_dim
-        dfa_node_features = jnp.pad(dfa_node_features, ((0, 0), (0, self.n_tokens)))
-
-        # Edge nodes as intermediate nodes: one-hot tokens + 5 zeros
-        # edge_one_hot = jnp.eye(self.n_tokens, dtype=jnp.float32)
-        # edge_node_features = jnp.pad(edge_one_hot, ((0, n_edge_nodes - self.n_tokens), (5, 0)))
-        edge_features = jnp.logical_and(
-            self.is_reach[:, None, None],
-            self.transitions[:, None, :] == jnp.arange(self.max_n_states)[None, :, None] # one hot tokens
-        ).astype(jnp.float32).reshape(-1, self.n_tokens)
-        edge_node_features = jnp.pad(edge_features, ((0, 0), (5, 0)))
-        edge_node_features = edge_node_features.at[:, 4].set(jnp.any(edge_features != 0, axis=-1))
-
-        # Concatenate nodes
-        node_features = jnp.concatenate([dfa_node_features, edge_node_features], axis=0)
-
-        # Edge indices: DFA -> edge node -> target DFA
-        src_states = jnp.repeat(jnp.arange(self.max_n_states), self.max_n_states)
-        edge_nodes = jnp.arange(0, self.max_n_states * self.max_n_states) + self.max_n_states
-        tgt_states = self.transitions.flatten()
-
-
-        srcs, tgts = jnp.meshgrid(jnp.arange(self.max_n_states), jnp.arange(self.max_n_states), indexing="ij")
-        srcs = srcs.flatten()
-        tgts = tgts.flatten()
-
-        edge_index = jnp.stack([
-            jnp.concatenate([srcs, edge_nodes]),
-            jnp.concatenate([edge_nodes, tgts])
-        ])
-
-        graph = {
-            "node_features": node_features,
-            "edge_index": edge_index,
-            "current_state": jnp.array([self.start]),
-            "n_states": jnp.full(
-                self.max_n_states * self.max_n_states + self.max_n_states,
-                self.n_states * self.n_states + self.n_states
-            )
         }
 
         return graph
