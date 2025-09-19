@@ -343,14 +343,14 @@ class _DFAx:
         return graph
 
     @jax.jit
-    def reward(self, three_valued_semantics: bool = True) -> float:
+    def reward(self, binary: bool = False) -> float:
         is_accept = self.labels[self.start]
         start_row = self.transitions[self.start]
         start_vec = jnp.full((self.n_tokens,), self.start, dtype=start_row.dtype)
         is_sink = jnp.all(start_row == start_vec)
 
-        return jnp.where(three_valued_semantics,
-            jnp.where(is_accept, 1.0, jnp.where(is_sink, -1.0, 0.0)),
-            jnp.where(is_accept, 1.0, 0.0)
+        return jnp.where(binary,
+            jnp.where(is_accept, 1.0, 0.0),
+            jnp.where(is_accept, 1.0, jnp.where(is_sink, -1.0, 0.0))
         )
 
