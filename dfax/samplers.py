@@ -129,12 +129,22 @@ class RADSampler(DFASampler):
             max_size=self.max_size,
             prob_stutter=self.prob_stutter,
             p=self.p))
+        object.__setattr__(self, "reach_sampler", ReachSampler(
+            n_tokens=self.n_tokens,
+            max_size=self.max_size,
+            prob_stutter=self.prob_stutter,
+            p=self.p))
 
     @partial(jax.jit, static_argnums=(0,))
     def sample(self, key: chex.PRNGKey) -> DFAx:
-        key, k1, k2 = jax.random.split(key, 3)
-        candidate = self.reach_avoid_sampler.sample(k1)
-        n_mutations = jax.random.choice(k2, self.max_mutations + 1)
+        key, k1, k2, k3, k4 = jax.random.split(key, 5)
+        candidate = jax.lax.cond(
+            jax.random.bernoulli(k1, 0.5),
+            lambda _: self.reach_sampler.sample(k2),
+            lambda _: self.reach_avoid_sampler.sample(k3),
+            operand=None
+        )
+        n_mutations = jax.random.choice(k4, self.max_mutations + 1)
 
         def derive(i, carry):
             k, cand = carry
