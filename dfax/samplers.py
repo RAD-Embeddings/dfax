@@ -11,7 +11,6 @@ class DFASampler:
     n_tokens: int = 10
     max_size: int = 10
     p: float | None = None
-    sample_accept: bool = False
 
     @partial(jax.jit, static_argnums=(0,))
     def sample(self, key: chex.PRNGKey) -> DFAx:
@@ -19,17 +18,14 @@ class DFASampler:
 
     @partial(jax.jit, static_argnums=(0, 2))
     def sample_n(self, key: chex.PRNGKey, lower_bound: int = 2):
-        upper_bound = self.max_size + 1
-        if self.sample_accept:
-            upper_bound += 1
         if self.p is not None:
-            values = jnp.arange(lower_bound, upper_bound) % (self.max_size + 1)
+            values = jnp.arange(lower_bound, self.max_size + 1)
             weights = self.p ** values
             weights = weights / jnp.sum(weights)
             idx = jax.random.choice(key, values, p=weights)
             return idx
         else:
-            return jax.random.randint(key, (), lower_bound, upper_bound) % (self.max_size + 1)
+            return jax.random.randint(key, (), lower_bound, self.max_size + 1)
 
 # Reach sampler
 @struct.dataclass
@@ -119,8 +115,7 @@ class RADSampler(DFASampler):
             n_tokens=self.n_tokens,
             max_size=self.max_size,
             prob_stutter=self.prob_stutter,
-            p=self.p,
-            sample_accept=self.sample_accept))
+            p=self.p))
 
     @partial(jax.jit, static_argnums=(0,))
     def sample(self, key: chex.PRNGKey) -> DFAx:
