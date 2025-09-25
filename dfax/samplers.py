@@ -5,6 +5,7 @@ from flax import struct
 from dfax import DFAx
 from functools import partial
 
+
 # Base sampler: holds parameters
 @struct.dataclass
 class DFASampler:
@@ -26,6 +27,16 @@ class DFASampler:
             return idx
         else:
             return jax.random.randint(key, (), lower_bound, self.max_size + 1)
+
+    @partial(jax.jit, static_argnums=(0,))
+    def trivial(self, label):
+        start = 0
+        transitions = jnp.tile(jnp.arange(self.max_size).reshape(-1, 1), (1, self.n_tokens))
+        labels = jnp.zeros((self.max_size,), dtype=bool).at[start].set(label)
+        return DFAx(start=start,
+                     transitions=transitions,
+                     labels=labels)
+
 
 # Reach sampler
 @struct.dataclass
@@ -63,6 +74,7 @@ class ReachSampler(DFASampler):
             operand=None
         )
         return DFAx(start=0, transitions=transitions, labels=labels).minimize()
+
 
 # Reach-Avoid sampler
 @struct.dataclass
@@ -102,6 +114,7 @@ class ReachAvoidSampler(DFASampler):
             operand=None
         )
         return DFAx(start=0, transitions=transitions, labels=labels).minimize()
+
 
 # Reach-Avoid with random mutations
 @struct.dataclass
