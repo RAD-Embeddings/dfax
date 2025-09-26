@@ -139,7 +139,7 @@ class RADSampler(DFASampler):
     def sample(self, key: chex.PRNGKey) -> DFAx:
         key, k1, k2, k3, k4 = jax.random.split(key, 5)
         candidate = jax.lax.cond(
-            jax.random.bernoulli(k1, 0.5),
+            jax.random.bernoulli(k1, 0.1),
             lambda _: self.reach_sampler.sample(k2),
             lambda _: self.reach_avoid_sampler.sample(k3),
             operand=None
