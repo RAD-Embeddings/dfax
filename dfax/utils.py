@@ -1,7 +1,9 @@
 import jax
 from dfa import DFA
 from dfax import DFAx
+import networkx as nx
 import jax.numpy as jnp
+import matplotlib.pyplot as plt
 
 
 def dfa2dfax(dfa: DFA) -> DFAx:
@@ -84,4 +86,71 @@ def list2batch(graphs):
         }
 
         return batch
+
+
+def visualize(dfax):
+    n_states, n_tokens = dfax.transitions.shape
+
+    G = nx.DiGraph()
+    for s in range(n_states):
+        if dfax.is_reach[s]:
+            G.add_node(s, label=str(s))
+
+    edges = {}
+    for s in range(n_states):
+        s = int(s)
+        for a in range(n_tokens):
+            a = int(a)
+            t = int(dfax.transitions[s, a])
+            if s != t:
+                if (s, t) not in edges:
+                    edges[(s, t)] = f"{a}"
+                else:
+                    edges[(s, t)] += f" | {a}"
+
+    for (s, t) in edges:
+        G.add_edge(s, t, label=edges[(s, t)])
+
+    pos = nx.shell_layout(G)
+
+    accept_nodes = [s for s in G.nodes() if dfax.labels[s]]
+    reject_nodes = [s for s in G.nodes() if not dfax.labels[s] and jnp.all(dfax.transitions[s] == s)]
+    undecd_nodes = [s for s in G.nodes() if not dfax.labels[s]]
+
+    nx.draw_networkx_nodes(G, pos, nodelist=undecd_nodes, node_size=1200,
+                           node_color="white", edgecolors="black", linewidths=2)
+    nx.draw_networkx_nodes(G, pos, nodelist=accept_nodes, node_size=1200,
+                           node_color="green", edgecolors="black", linewidths=2)
+    nx.draw_networkx_nodes(G, pos, nodelist=reject_nodes, node_size=1200,
+                           node_color="red", edgecolors="black", linewidths=2)
+    nx.draw_networkx_nodes(G, pos, nodelist=[int(dfax.start)], node_size=1200,
+                           node_color="blue", edgecolors="black", linewidths=2)
+
+    nx.draw_networkx_labels(G, pos, font_size=20, font_weight="bold")
+    # draw edges
+    # nx.draw_networkx_edges(G, pos, arrows=True, arrowsize=20, node_size=1200)
+    for (u, v) in G.edges():
+        # if reverse edge exists, curve the edge
+        if G.has_edge(v, u):
+            rad = 0.25  # curve
+        else:
+            rad = 0.0   # straight
+        nx.draw_networkx_edges(G, pos, edgelist=[(u, v)], arrows=True, arrowsize=20,
+                               connectionstyle=f"arc3,rad={rad}", node_size=1200)
+    # draw edge labels
+    edge_labels = nx.get_edge_attributes(G, "label")
+    done = {(s, t): False for (s, t) in edge_labels}
+    for (s, t) in edge_labels:
+        if not done[(s, t)]:
+            if (t, s) in edge_labels:
+                nx.draw_networkx_edge_labels(G, pos, edge_labels={(s, t): edge_labels[(s, t)]}, font_size=16, verticalalignment="top", horizontalalignment="left")
+                done[(s, t)] = True
+                nx.draw_networkx_edge_labels(G, pos, edge_labels={(t, s): edge_labels[(t, s)]}, font_size=16, verticalalignment="bottom", horizontalalignment="right")
+                done[(t, s)] = True
+            else:
+                nx.draw_networkx_edge_labels(G, pos, edge_labels={(s, t): edge_labels[(s, t)]}, font_size=16)
+                done[(s, t)] = True
+
+    plt.axis("off")
+    plt.show()
 
