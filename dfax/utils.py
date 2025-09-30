@@ -4,6 +4,7 @@ from dfax import DFAx
 import networkx as nx
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
+import matplotlib.patches as patches
 
 
 def dfa2dfax(dfa: DFA) -> DFAx:
@@ -88,7 +89,7 @@ def list2batch(graphs):
         return batch
 
 
-def visualize(dfax):
+def visualize(dfax, label_states=False):
     n_states, n_tokens = dfax.transitions.shape
 
     G = nx.DiGraph()
@@ -104,53 +105,78 @@ def visualize(dfax):
             t = int(dfax.transitions[s, a])
             if s != t:
                 if (s, t) not in edges:
-                    edges[(s, t)] = f"{a}"
+                    edges[(s, t)] = [str(a)]
                 else:
-                    edges[(s, t)] += f" | {a}"
+                    edges[(s, t)].append(str(a))
 
     for (s, t) in edges:
         G.add_edge(s, t, label=edges[(s, t)])
 
+    # dummy start node
+    dummy_start = ""
+    G.add_node(dummy_start)
+    G.add_edge(dummy_start, int(dfax.start))
+
     pos = nx.shell_layout(G)
+    start_pos = pos[int(dfax.start)]
+    pos[dummy_start] = (start_pos[0] - 0.5, start_pos[1])
 
-    accept_nodes = [s for s in G.nodes() if dfax.labels[s]]
-    reject_nodes = [s for s in G.nodes() if not dfax.labels[s] and jnp.all(dfax.transitions[s] == s)]
-    undecd_nodes = [s for s in G.nodes() if not dfax.labels[s]]
+    accept_nodes = [s for s in G.nodes() if s != dummy_start and dfax.labels[s]]
+    reject_nodes = [s for s in G.nodes() if s != dummy_start and not dfax.labels[s] and jnp.all(dfax.transitions[s] == s)]
+    undecd_nodes = [s for s in G.nodes() if s != dummy_start and not dfax.labels[s]]
 
+    # draw nodes
     nx.draw_networkx_nodes(G, pos, nodelist=undecd_nodes, node_size=1200,
                            node_color="white", edgecolors="black", linewidths=2)
     nx.draw_networkx_nodes(G, pos, nodelist=accept_nodes, node_size=1200,
                            node_color="green", edgecolors="black", linewidths=2)
     nx.draw_networkx_nodes(G, pos, nodelist=reject_nodes, node_size=1200,
                            node_color="red", edgecolors="black", linewidths=2)
-    nx.draw_networkx_nodes(G, pos, nodelist=[int(dfax.start)], node_size=1200,
-                           node_color="blue", edgecolors="black", linewidths=2)
 
-    nx.draw_networkx_labels(G, pos, font_size=20, font_weight="bold")
+    if label_states:
+        nx.draw_networkx_labels(G, pos, font_size=20, font_weight="bold")
+
+    ax = plt.gca()
+
     # draw edges
-    # nx.draw_networkx_edges(G, pos, arrows=True, arrowsize=20, node_size=1200)
     for (u, v) in G.edges():
-        # if reverse edge exists, curve the edge
+        if u == dummy_start:
+            nx.draw_networkx_edges(G, pos, edgelist=[(u, v)], arrows=True, arrowsize=20, node_size=1200)
+            continue
+
         if G.has_edge(v, u):
-            rad = 0.25  # curve
+            rad = 0.25
         else:
-            rad = 0.0   # straight
+            rad = 0.0
+
         nx.draw_networkx_edges(G, pos, edgelist=[(u, v)], arrows=True, arrowsize=20,
                                connectionstyle=f"arc3,rad={rad}", node_size=1200)
-    # draw edge labels
-    edge_labels = nx.get_edge_attributes(G, "label")
-    done = {(s, t): False for (s, t) in edge_labels}
-    for (s, t) in edge_labels:
-        if not done[(s, t)]:
-            if (t, s) in edge_labels:
-                nx.draw_networkx_edge_labels(G, pos, edge_labels={(s, t): edge_labels[(s, t)]}, font_size=16, verticalalignment="top", horizontalalignment="left")
-                done[(s, t)] = True
-                nx.draw_networkx_edge_labels(G, pos, edge_labels={(t, s): edge_labels[(t, s)]}, font_size=16, verticalalignment="bottom", horizontalalignment="right")
-                done[(t, s)] = True
-            else:
-                nx.draw_networkx_edge_labels(G, pos, edge_labels={(s, t): edge_labels[(s, t)]}, font_size=16)
-                done[(s, t)] = True
 
-    plt.axis("off")
+        # --- draw tokens along the curved edge ---
+        x0, y0 = pos[u]
+        x1, y1 = pos[v]
+        n = len(edges[(u, v)])
+        for i, a in enumerate(edges[(u, v)]):
+            ratio = (i + 1) / (n + 1)
+
+            # Compute midpoint along arc3 curve
+            if rad != 0:
+                # Control point for the quadratic Bezier
+                xm_ctrl = (x0 + x1) / 2 + rad * (y1 - y0)
+                ym_ctrl = (y0 + y1) / 2 - rad * (x1 - x0)
+
+                # Quadratic Bezier formula
+                xm = (1 - ratio) ** 2 * x0 + 2 * (1 - ratio) * ratio * xm_ctrl + ratio ** 2 * x1
+                ym = (1 - ratio) ** 2 * y0 + 2 * (1 - ratio) * ratio * ym_ctrl + ratio ** 2 * y1
+            else:
+                xm = x0 * (1 - ratio) + x1 * ratio
+                ym = y0 * (1 - ratio) + y1 * ratio
+
+            circle = patches.Circle((xm, ym), 0.08, facecolor="gold", edgecolor="orange", lw=1.5, zorder=5)
+            ax.add_patch(circle)
+            ax.text(xm, ym, a, ha="center", va="center", fontsize=12, color="black", weight="bold", zorder=6)
+
+    plt.axis("equal")
+    plt.tight_layout()
     plt.show()
 
