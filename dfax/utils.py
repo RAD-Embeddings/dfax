@@ -89,7 +89,7 @@ def list2batch(graphs):
         return batch
 
 
-def visualize(dfax, label_states=False):
+def visualize(dfax, label_states=False, save_path=None):
     n_states, n_tokens = dfax.transitions.shape
 
     G = nx.DiGraph()
@@ -178,5 +178,10 @@ def visualize(dfax, label_states=False):
 
     plt.axis("equal")
     plt.tight_layout()
-    plt.show()
+
+    if save_path:
+        plt.savefig(save_path, bbox_inches="tight", dpi=300)
+    else:
+        plt.show()
+    plt.close()
 
