@@ -8,10 +8,16 @@ import matplotlib.patches as patches
 
 
 def dfa2dfax(dfa: DFA) -> DFAx:
-    states = dfa.states()
+    states = sorted(dfa.states())
     inputs = dfa.inputs
-    start = dfa.start
-    transitions = jnp.array([[dfa._transition(s, a) for a in inputs] for s in states])
+    if not isinstance(dfa.start, int):
+        s2 = max(s[1] for s in states) + 1
+        start = dfa.start[0] * s2 + dfa.start[1]
+        transitions = jnp.array([[dfa._transition(s, a)[0] * s2 + dfa._transition(s, a)[1] 
+                                  for a in inputs] for s in states])
+    else:
+        start = dfa.start
+        transitions = jnp.array([[dfa._transition(s, a) for a in inputs] for s in states])
     labels = jnp.array([dfa._label(s) for s in states])
     tmp = DFAx(
         start=start,
